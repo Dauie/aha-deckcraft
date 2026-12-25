@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use deckcraft_model::chart::{Chart, ChartPart, ChartType};
 use deckcraft_model::text::TextBody;
-use deckcraft_model::{MediaId, MediaItem, Presentation, Shape, ShapeId, ShapeKind, Xfrm, defaults};
+use deckcraft_model::{MediaId, MediaItem, Presentation, Shape, ShapeId, ShapeKind, Theme, Xfrm, defaults};
 
 use super::{load_checked, save_as};
 
@@ -27,7 +27,12 @@ fn media(id: u32, name: &str, content_type: &str, data: &[u8], link: Option<&str
 /// A deck that reaches every kind of package member: stored and deflated media, linked media
 /// without bytes (not written), stored and deflated chart parts, and a non-finite number.
 fn deck() -> Presentation {
-    let mut p = defaults::new_presentation(None);
+    // The golden files were saved with the built-in theme's earlier name.
+    let mut theme = Theme::default();
+    for name in [&mut theme.name, &mut theme.colors.name, &mut theme.fonts.name, &mut theme.format.name] {
+        *name = "DeckCraft".into();
+    }
+    let mut p = defaults::new_presentation(Some(theme));
     let slide = Arc::make_mut(&mut p.slides[0]);
     if let Some(title) = slide.shapes.first_mut() {
         title.text = Some(TextBody::from_text("Golden «deck» ✓"));

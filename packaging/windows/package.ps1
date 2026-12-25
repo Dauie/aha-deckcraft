@@ -26,6 +26,7 @@ param(
   [switch] $BuildOnly
 )
 $ErrorActionPreference = 'Stop'
+throw 'Aha Studio: legacy packaging disabled; channel-specific integration is not qualified.'
 if ($BuildOnly -and -not $Nightly) { throw '-BuildOnly is only for secret-free nightly compilation' }
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
@@ -95,9 +96,10 @@ foreach ($check in @(@('deckcraft.exe', 2), @('deckcraft-cli.exe', 3))) {
   if ($h.Subsystem -ne $check[1]) { throw "$($check[0]) has PE subsystem $($h.Subsystem), expected $($check[1])" }
   Write-Output "ok $($check[0]): $Arch, PE subsystem $($h.Subsystem)"
 }
-if ((Get-Item -LiteralPath (Join-Path $Bin 'deckcraft.exe')).VersionInfo.ProductName -eq 'DeckCraft Nightly') {
-  throw 'a nightly executable cannot be packaged as stable'
-}
+. (Join-Path $PSScriptRoot 'studio-identity.ps1')
+$StudioExe = Join-Path $Bin 'deckcraft.exe'
+$StudioInfo = (Get-Item -LiteralPath $StudioExe -ErrorAction Stop).VersionInfo
+Assert-StudioGui $StudioInfo $Version 'stable' (Read-StudioHeader $StudioExe) $Machine
 
 # The Start menu shortcut is not advertised and names no MSI icon, so it shows the icon embedded in
 # deckcraft.exe (#1114). -SkipBuild takes whatever binary is already there, which may come from a
@@ -113,6 +115,9 @@ New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 # Dependency font notices are required even without optional craft-fonts.
 Copy-Item -LiteralPath (Join-Path $Root 'NOTICE') -Destination $Stage
 Copy-Item (Join-Path $Bin 'deckcraft.exe'), (Join-Path $Bin 'deckcraft-cli.exe') $Stage
+$StudioExe = Join-Path $Stage 'deckcraft.exe'
+$StudioInfo = (Get-Item -LiteralPath $StudioExe -ErrorAction Stop).VersionInfo
+Assert-StudioGui $StudioInfo $Version 'stable' (Read-StudioHeader $StudioExe) $Machine
 
 & (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'deckcraft.exe') (Join-Path $Stage 'deckcraft-cli.exe')
 

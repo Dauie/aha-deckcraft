@@ -1,20 +1,20 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-aha-id="com.ahaos.studio.limelight">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <title>DeckCraft</title>
-  <link data-trunk rel="rust" data-bin="deckcraft-web" data-wasm-opt="z" data-weak-refs />
+  <meta name="application-name" content="Aha Limelight">
+  <meta name="apple-mobile-web-app-title" content="Aha Limelight">
+  <title>Aha Limelight</title>
+  <link data-trunk rel="rust" data-cargo-profile="web-release" data-bin="deckcraft-web" data-wasm-opt="z" data-weak-refs />
   <link data-trunk rel="icon" href="../../assets/app-icon/deckcraft.ico" />
-  <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #262626; }
-    #deckcraft_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-    #deckcraft_loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      color: #b8b8b8; font: 14px system-ui, sans-serif; pointer-events: none; }
-  </style>
+  <link rel="stylesheet" href="./editor.css">
+  <link data-trunk rel="copy-file" href="editor.css">
+  <!-- aha-store-styles -->
 </head>
 <body>
-  <canvas id="deckcraft_canvas"></canvas>
-  <div id="deckcraft_loading">Loading DeckCraft&hellip;</div>
+  <!-- aha-store-startup -->
+  <canvas id="deckcraft_canvas" tabindex="0" aria-label="Aha Limelight" data-aha-editor></canvas>
+  <div id="deckcraft_loading">Loading Aha Limelight&hellip;</div>
 </body>
 </html>

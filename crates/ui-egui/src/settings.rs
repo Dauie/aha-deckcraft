@@ -29,7 +29,8 @@ pub(crate) struct DeckSettings {
 }
 
 impl Settings for DeckSettings {
-    const APP_ID: &'static str = "deckcraft";
+    // A schema identifier, never a directory selector. Both hosts pass an explicit Location.
+    const APP_ID: &'static str = "com.ahaos.studio.limelight.settings";
     const SCHEMA_VERSION: u32 = 1;
 }
 

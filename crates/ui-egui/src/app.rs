@@ -3,8 +3,6 @@ pub(crate) mod scheme;
 
 use super::services::Services;
 use super::state::{FilePlace, FilePurpose, LocatedPlace, RECENT_MAX, ViewMode};
-#[cfg(not(target_arch = "wasm32"))]
-use super::updates_ui;
 use super::{
     AnimPreview, FileTarget, HashMap, InputTarget, Perf, Platform, Session, SlideApp, Target, UiRequest, Value, backstage, dialogs, doc_window, json,
     media, menus, preview, qat, ribbon, show, sorter, status, toast,
@@ -101,22 +99,9 @@ impl SlideApp {
         let mut options = craft::settings::OpenOptions::<crate::settings::DeckSettings>::new(location);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use craft::settings::Settings as _;
-            let portable = craft::settings::Portable {
-                markers: crate::settings::DeckSettings::PORTABLE_MARKERS,
-                dir: crate::settings::DeckSettings::PORTABLE_DIR,
-            };
-            let resolved = craft::settings::paths::resolve_named(
-                crate::settings::DeckSettings::APP_ID,
-                crate::settings::DeckSettings::FOLDER_NAME,
-                &portable,
-                &options.location,
-                &options.probe,
-            );
-            if let Some(dir) = resolved.dir {
-                options.location = craft::settings::Location::Dir(dir.clone());
-                options.legacy = crate::settings::legacy(&dir);
-            } else {
+            // Never probe a portable sibling, old suite folder or automatic fallback.
+            // The desktop supplies the compiled channel root, or requests memory only.
+            if !matches!(&options.location, craft::settings::Location::Dir(dir) if dir.is_absolute()) {
                 options.location = craft::settings::Location::Memory;
             }
         }
@@ -205,8 +190,6 @@ impl SlideApp {
             media_seen: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             print_previews: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            updates_rt: Default::default(),
             selpane: Default::default(),
             align_to: None,
             doc_window: None,
@@ -250,7 +233,7 @@ impl SlideApp {
         }
     }
 
-    /// Completes the platform exit record, settings, update and preview cleanup once.
+    /// Completes the platform exit record, settings and preview cleanup once.
     pub fn leave(&mut self) {
         if std::mem::replace(&mut self.left, true) {
             return;
@@ -264,7 +247,6 @@ impl SlideApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.start_pending_update();
             self.cleanup_print_previews();
         }
     }
@@ -283,18 +265,6 @@ impl SlideApp {
     /// standing notice.
     pub fn shown_status(&mut self) -> Option<String> {
         self.fresh_status().map(str::to_owned).or_else(|| self.standing_status.clone())
-    }
-
-    /// Enables the desktop's automatic release check.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn enable_update_checks(&mut self) {
-        updates_ui::enable(self);
-    }
-
-    /// Starts the prepared update helper after settings have been saved.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn start_pending_update(&mut self) {
-        updates_ui::start_pending_update(self);
     }
 
     /// Posts a notice through the next shell pass, including over the File and show pages.
@@ -416,8 +386,6 @@ impl SlideApp {
         if WindowHost::of(ctx).injected_idle() {
             self.drain_intake(ctx);
             self.poll_opening();
-            #[cfg(not(target_arch = "wasm32"))]
-            updates_ui::tick(self, ctx);
             self.take_file_answers();
         }
         // AutoRecover writes the app's own folder, also while an agent's input is handled.

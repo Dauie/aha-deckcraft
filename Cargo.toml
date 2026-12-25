@@ -131,6 +131,20 @@ lto = "thin"
 codegen-units = 16
 debug = 0
 
+[profile.web-release]
+# The browser downloads and compiles the whole program before anything shows, so it is built for size
+# and without symbol names. What draws, lays out or plays on that one thread stays fast.
+inherits = "release"
+opt-level = "z"
+strip = true
+
+[profile.web-release.package.deckcraft-render]
+opt-level = 3
+[profile.web-release.package.tiny-skia]
+opt-level = 3
+[profile.web-release.package.vello_cpu]
+opt-level = 3
+
 [patch.crates-io]
 # BEGIN port-kit framework overrides
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "c7f3ca30aba60683533097983e3a3a18eace6348", version = "=0.8.2" }

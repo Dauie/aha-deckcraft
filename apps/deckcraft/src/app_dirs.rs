@@ -1,15 +1,4 @@
-//! Where the desktop app keeps its per-user data: `ui.json`, `prefs.json`, `logs/`, the crash
-//! recovery folder and the user dictionary all live under the directory [`config_dir`] returns.
-//!
-//! In order:
-//! 1. A selected Nightly profile root ([`crate::launch_profile`]): everything lives under it, and
-//!    nothing is read from or written to a stable folder.
-//! 2. The platform convention: macOS `~/Library/Application Support/DeckCraft`, Windows
-//!    `%APPDATA%\DeckCraft`, Linux `$XDG_CONFIG_HOME/deckcraft` or `~/.config/deckcraft`.
-//!
-//! DeckCraft has no portable mode and no `DECKCRAFT_CONFIG_DIR` override, so the stable resolution
-//! is exactly the one `main.rs` used before the Nightly channel; the `craft-nightly` fence
-//! ([`crate::profile_root`]) still refuses a `portable.txt` marker beside a nightly executable.
+//! Settings, recovery and the user dictionary are scoped to one Aha channel.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -34,10 +23,11 @@ pub struct DataDir {
 /// The data directory for this process, resolved once.
 pub fn current() -> &'static DataDir {
     static DIR: OnceLock<DataDir> = OnceLock::new();
-    DIR.get_or_init(|| match crate::launch_profile::current().root() {
-        Some(root) => DataDir { dir: Some(root.to_path_buf()), mode: Mode::Override },
-        None => DataDir { dir: platform_dir(|key| std::env::var_os(key)), mode: Mode::Platform },
-    })
+    selected(&DIR, crate::studio_profile::root())
+}
+
+fn selected<'a>(slot: &'a OnceLock<DataDir>, root: &std::path::Path) -> &'a DataDir {
+    slot.get_or_init(|| DataDir { dir: Some(root.to_path_buf()), mode: Mode::Override })
 }
 
 /// The per-user settings directory (see the module docs).
@@ -45,14 +35,14 @@ pub fn config_dir() -> Option<PathBuf> {
     current().dir.clone()
 }
 
+#[cfg(test)]
 pub use crate::platform_dir::platform_dir;
 
-/// The crash-recovery folder: inside the profile for Nightly, the platform's own folder for stable
-/// (`deckcraft_engine::recovery::default_dir`, which keeps autosaves out of the synced config).
+/// Only the directory selected at startup may supply recovery data.
 fn recovery_dir_for(current: &DataDir) -> Option<PathBuf> {
     match current {
         DataDir { dir: Some(root), mode: Mode::Override } => Some(root.join("Recovery")),
-        _ => deckcraft_engine::recovery::default_dir(),
+        _ => None, // Never fall back to a foreign recovery folder.
     }
 }
 
@@ -61,8 +51,7 @@ pub fn recovery_dir() -> Option<PathBuf> {
     recovery_dir_for(current())
 }
 
-/// The user dictionary (`user.dic`, the words "Add to dictionary" keeps): inside the profile for
-/// Nightly, the platform's dictionary folder for stable.
+/// Both Aha channels store their dictionary in the selected root.
 fn user_dictionary_for(current: &DataDir) -> Option<PathBuf> {
     match current {
         DataDir { dir: Some(root), mode: Mode::Override } => Some(root.join("Dictionaries").join("user.dic")),
@@ -99,8 +88,7 @@ mod tests {
         }
     }
 
-    /// Recovery and the dictionary follow the profile; stable keeps the engine's own folders and
-    /// writes no per-profile dictionary.
+    /// A selected profile owns both paths. No fallback when unselected.
     #[test]
     fn the_nightly_profile_owns_recovery_and_the_dictionary() {
         let root = PathBuf::from("/nightly-data/profiles/deckcraft");
@@ -109,14 +97,17 @@ mod tests {
         assert_eq!(user_dictionary_for(&profile), Some(root.join("Dictionaries").join("user.dic")));
         let stable = DataDir { dir: None, mode: Mode::Platform };
         assert_eq!(user_dictionary_for(&stable), None);
-        assert_eq!(recovery_dir_for(&stable), deckcraft_engine::recovery::default_dir());
+        assert_eq!(recovery_dir_for(&stable), None);
     }
 
     /// The process resolves its data directory once; every caller must get that same decision.
     #[test]
     fn the_data_directory_is_resolved_once() {
-        let resolved = current();
-        assert!(std::ptr::eq(resolved, current()));
-        assert_eq!(resolved.dir, config_dir());
+        let slot = OnceLock::new();
+        let root = PathBuf::from("fixture");
+        let resolved = selected(&slot, &root);
+        assert!(std::ptr::eq(resolved, selected(&slot, &root.join("other"))));
+        assert_eq!(resolved.dir.as_ref(), Some(&root));
+        assert_eq!(resolved.mode, Mode::Override);
     }
 }

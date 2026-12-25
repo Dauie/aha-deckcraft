@@ -1,0 +1,53 @@
+{
+  "editions": [
+    {
+      "aliases": [],
+      "app_id": "com.ahaos.studio.limelight",
+      "channel": "stable",
+      "cli": "aha-limelight-cli",
+      "display": "Aha Limelight",
+      "gui": "aha-limelight",
+      "injected_arguments": [],
+      "linux_commands": [
+        "bin/aha-limelight",
+        "bin/aha-limelight-cli"
+      ],
+      "macos_bundle": "Aha Limelight.app",
+      "macos_main": "Contents/MacOS/aha-limelight",
+      "profile_environment": [],
+      "qualified": false,
+      "upgrade_code": "A71B9A87-98B5-4C6E-8443-1CF8EAF1CB11",
+      "windows_executables": [
+        "aha-limelight.exe",
+        "aha-limelight-cli.exe"
+      ]
+    },
+    {
+      "aliases": [],
+      "app_id": "com.ahaos.studio.limelight.nightly",
+      "channel": "nightly",
+      "cli": "aha-limelight-nightly-cli",
+      "display": "Aha Limelight Nightly",
+      "gui": "aha-limelight-nightly",
+      "injected_arguments": [],
+      "linux_commands": [
+        "bin/aha-limelight-nightly",
+        "bin/aha-limelight-nightly-cli"
+      ],
+      "macos_bundle": "Aha Limelight Nightly.app",
+      "macos_main": "Contents/MacOS/aha-limelight-nightly",
+      "profile_environment": [],
+      "qualified": false,
+      "upgrade_code": "8464A2D0-5992-4B1F-8910-F0D97267F5B9",
+      "windows_executables": [
+        "aha-limelight-nightly.exe",
+        "aha-limelight-nightly-cli.exe"
+      ]
+    }
+  ],
+  "schema": 1,
+  "source_targets": {
+    "cli": "deckcraft-cli",
+    "gui": "deckcraft"
+  }
+}

@@ -18,10 +18,16 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+#[path = "../../apps/deckcraft/src/build_channel.rs"]
+#[allow(dead_code)] // The app's build script and tests use the rest.
+mod build_channel;
+
 fn main() {
     // The compiled channel and the version the binary was built as. The desktop crate's build
-    // script reads the same two variables, so the About dialog, the window name and the version
-    // query agree in one build.
+    // script reads the same two variables and applies the same rule, so the About dialog, the
+    // window name and the version query agree in one build.
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=../../apps/deckcraft/src/build_channel.rs");
     println!("cargo::rerun-if-env-changed=DECKCRAFT_BUILD_CHANNEL");
     println!("cargo::rerun-if-env-changed=DECKCRAFT_VERSION");
     println!("cargo::rustc-check-cfg=cfg(deckcraft_nightly_v1)");
@@ -38,9 +44,9 @@ fn main() {
     };
     let version = if nightly {
         match std::env::var("DECKCRAFT_VERSION") {
-            Ok(version) if version.contains("-nightly.") => version,
+            Ok(version) if build_channel::is_nightly_version(&version) => version,
             _ => {
-                println!("cargo::error=nightly-v1 requires an explicit DECKCRAFT_VERSION feed identity");
+                println!("cargo::error=nightly-v1 requires DECKCRAFT_VERSION (expected X.Y.Z-nightly.YYYYMMDD.<run>.<attempt>.g<sha12>)");
                 std::process::exit(1);
             }
         }

@@ -1,0 +1,24 @@
+[
+  {
+    "app_id": "com.ahaos.studio.limelight",
+    "channel": "stable",
+    "cli": "aha-limelight-cli",
+    "control_env": "AHA_LIMELIGHT_CONTROL_",
+    "display": "Aha Limelight",
+    "package": "aha-limelight",
+    "profile": "com.ahaos.studio.limelight",
+    "upgrade_code": "A71B9A87-98B5-4C6E-8443-1CF8EAF1CB11",
+    "upstream": "DeckCraft"
+  },
+  {
+    "app_id": "com.ahaos.studio.limelight.nightly",
+    "channel": "nightly",
+    "cli": "aha-limelight-nightly-cli",
+    "control_env": "AHA_LIMELIGHT_NIGHTLY_CONTROL_",
+    "display": "Aha Limelight Nightly",
+    "package": "aha-limelight-nightly",
+    "profile": "com.ahaos.studio.limelight.nightly",
+    "upgrade_code": "8464A2D0-5992-4B1F-8910-F0D97267F5B9",
+    "upstream": "DeckCraft"
+  }
+]

@@ -16,7 +16,6 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
-mod agent_settings;
 mod app_dirs;
 mod audio;
 #[cfg(test)]
@@ -27,16 +26,16 @@ mod display;
 #[cfg(any(target_os = "macos", test))]
 mod install_location;
 mod launch_profile;
+mod studio_profile;
 mod nightly_session;
+#[cfg(test)]
 mod platform_dir;
 mod process_identity;
 mod profile_root;
 
 use std::sync::{Arc, OnceLock};
 
-use craft::automation::args::{ControlOptions, EnvNames, FlagNames, OptionsError, Source, USAGE_EXIT_CODE, control_port};
-use craft::automation::control::ControlChannel;
-use craft::automation::server::{Listening, ServerLimits, listen_with};
+use craft::automation::args::USAGE_EXIT_CODE;
 use craft::behavior::placement::Defaults;
 use craft::dialogs::service::{FilePanels, FileService};
 use craft::host::target::{Backend, ShellInfo};
@@ -47,7 +46,6 @@ use craft::platform::open::FileIntake;
 use craft::settings::Location;
 use craft::ui::runtime::InstallSpec;
 use craft::ui::runtime::env::SystemReader;
-use craft::ui::runtime::windows::WindowHost;
 use craft::ui::shell::app::{AppSpec, native_options};
 use craft::ui::shell::embed;
 use craft::window::Prefix;
@@ -61,7 +59,6 @@ const ICON_128: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/128x128
 struct App {
     app: SlideApp,
     panels: FilePanels,
-    _control: Option<Listening>,
 }
 
 impl eframe::App for App {
@@ -92,7 +89,7 @@ impl eframe::App for App {
 fn desktop_platform(install: InstallSpec, settings: Location, wake: Wake, at_exit: Option<Box<dyn FnOnce()>>) -> (Platform, FilePanels) {
     let (service, panels) = FileService::new(wake);
     let host = Host::builder(AppInfo {
-        id: "deckcraft",
+        id: deckcraft_ui_egui::os_window::app_id(),
         name: deckcraft_ui_egui::os_window::name_for(deckcraft_ui_egui::os_window::identity()),
         version: env!("CARGO_PKG_VERSION"),
     })
@@ -105,51 +102,14 @@ fn desktop_platform(install: InstallSpec, settings: Location, wake: Wake, at_exi
     (Platform { install, host, settings, intake: None, audio_out: None, control: None, frame, at_exit }, panels)
 }
 
-/// Saves the agent settings in `dir` (created when missing), replacing the file in one step, so a
-/// `deckcraft-cli mcp` reading it at the same time sees the old or the new settings, never half.
-fn write_agent_settings(dir: &std::path::Path, settings: &craft::automation::agents::AgentSettings) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
-    let partial = dir.join(format!("{}.{}.tmp", agent_settings::SETTINGS_FILE, std::process::id()));
-    std::fs::write(&partial, text)?;
-    std::fs::rename(&partial, dir.join(agent_settings::SETTINGS_FILE)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&partial);
-    })
-}
-
-/// Agents in the open window (`deckcraft_ui_egui::agents`): while the ArtCraft Launcher's switch
-/// names DeckCraft, the window serves agents on loopback and publishes the connection in its
-/// settings folder `dir`, where `deckcraft-cli mcp` finds it. A connection file a crashed run left
-/// is removed first. With `--control` (`launched`, the server it started, or `None` when it
-/// couldn't listen) that channel serves the whole run and the link stays off.
-fn agents_link(ctx: &egui::Context, dir: std::path::PathBuf, control: bool, launched: Option<&Listening>) -> deckcraft_ui_egui::agents::Agents {
-    use craft::automation::agents::{AgentSwitch, remove_stale_connection};
-    use deckcraft_ui_egui::agents::{Agents, LAUNCHER_APP_ID, SaveFn};
-    remove_stale_connection(&dir);
-    let switch = AgentSwitch::watch(LAUNCHER_APP_ID, {
-        let ctx = ctx.clone();
-        move || ctx.request_repaint()
-    });
-    let save_dir = dir.clone();
-    let save: SaveFn = Box::new(move |settings| {
-        write_agent_settings(&save_dir, settings).map_err(|e| format!("couldn't save the agent settings in {}: {e}", save_dir.display()))
-    });
-    let version = format!("DeckCraft {}", deckcraft_ui_egui::flavor::version());
-    let agents = Agents::new(Some(dir.clone()), version, switch, agent_settings::read_settings(&dir), save);
-    if control { agents.launched_with_control(launched.map(|l| l.addr.port())) } else { agents }
-}
-
 fn decode_png(bytes: &[u8]) -> Option<ClipboardImage> {
     let rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?.into_rgba8();
     Some(ClipboardImage { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() })
 }
 
 const USAGE: &str = "\
-Usage: deckcraft [--control PORT] [--control-token TOKEN | --control-token-file PATH] [--sample] [--show] [FILE...]
+Usage: aha-limelight [--sample] [--show] [FILE...]
 
-  --control PORT           JSON control server on 127.0.0.1:PORT
-  --control-token TOKEN    authenticate with a 64-character hexadecimal token
-  --control-token-file PATH  read the control token from a file
   --sample                 open the sample presentation
   --show                   start the slide show
   --help, -h               print this help and exit
@@ -161,12 +121,11 @@ A PowerPoint Show (.ppsx) given last starts its slide show.
 enum Startup {
     Help,
     Version,
-    Run { control: ControlOptions, files: Vec<String>, sample: bool, show: bool },
+    Run { files: Vec<String>, sample: bool, show: bool },
 }
 
 /// `--help` and `--version` leave before the window and the log file.
-fn startup(nightly: bool, args: impl IntoIterator<Item = String>) -> Result<Startup, String> {
-    let mut flags = ControlOptions::default();
+fn startup(_nightly: bool, args: impl IntoIterator<Item = String>) -> Result<Startup, String> {
     let mut files = Vec::new();
     let mut sample = false;
     let mut show = false;
@@ -178,25 +137,7 @@ fn startup(nightly: bool, args: impl IntoIterator<Item = String>) -> Result<Star
                 files.extend(args.by_ref());
                 break;
             }
-            "--control" | "--control-token" | "--control-token-file" => {
-                let value = args.next().ok_or_else(|| format!("a value is required for '{a}'"))?;
-                match a.as_str() {
-                    "--control" => {
-                        let port =
-                            control_port(&value).map_err(|_| OptionsError::NotAPort { value, shown: "--control <PORT>".into() }.to_string())?;
-                        flags.port = Some(port);
-                        flags.sources.port = Some(Source::Flag);
-                    }
-                    "--control-token" => {
-                        flags.token = Some(value);
-                        flags.sources.token = Some(Source::Flag);
-                    }
-                    _ => {
-                        flags.token_file = Some(value.into());
-                        flags.sources.token_file = Some(Source::Flag);
-                    }
-                }
-            }
+            "--control" | "--control-token" | "--control-token-file" => return Err("Remote control is unavailable in this edition.".into()),
             "--sample" => sample = true,
             "--show" => show = true,
             "--version" | "-V" => return Ok(Startup::Version),
@@ -206,14 +147,7 @@ fn startup(nightly: bool, args: impl IntoIterator<Item = String>) -> Result<Star
             _ => files.push(a),
         }
     }
-    let names = EnvNames::for_app("DECKCRAFT");
-    let control = if nightly {
-        ControlOptions::merged(flags, ControlOptions::default())
-    } else {
-        ControlOptions::resolve(flags, &names).map_err(|e| e.to_string())?
-    };
-    control.check(&FlagNames::default(), &names).map_err(|e| e.to_string())?;
-    Ok(Startup::Run { control, files, sample, show })
+    Ok(Startup::Run { files, sample, show })
 }
 
 fn app_icon() -> Option<egui::IconData> {
@@ -230,15 +164,23 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     // The trusted Launcher protocol (or direct nightly self-isolation) is decided before
     // logger/crash/update/font/prefs access.
     let argv: Vec<_> = std::env::args_os().skip(1).collect();
+    if build_flavor::COMPILED == build_flavor::BuildFlavor::Stable
+        && argv.len() == 1 && argv.first().is_some_and(|arg| arg == "--version" || arg == "-V")
+    {
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), "{}", studio_version_line());
+        return None;
+    }
     // Preserve standalone version probes in environments without a resolvable profile directory.
     if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1
         && argv.len() == 1
         && argv.first().is_some_and(|arg| arg == "--version" || arg == "-V")
     {
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), "DeckCraft {}", build_flavor::version(build_flavor::COMPILED, deckcraft_ui_egui::flavor::version()));
+        let _ = writeln!(std::io::stdout(), "{}", studio_version_line());
         return None;
     }
+    let argv = studio_profile::arguments(argv);
     let early = launch_profile::prepare(build_flavor::COMPILED, argv).unwrap_or_else(|error| {
         report_launch_profile_error(&error.to_string());
         std::process::exit(2)
@@ -247,10 +189,12 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     // [--] --version`: answered before process identity, IPC or any window.
     if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && early.is_version_query() {
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), "DeckCraft {}", build_flavor::version(build_flavor::COMPILED, deckcraft_ui_egui::flavor::version()));
+        let _ = writeln!(std::io::stdout(), "{}", studio_version_line());
         return None;
     }
-    if let Err(error) = initialize_nightly_process_identity() {
+    if early.is_version_query() { std::process::exit(2); }
+    studio_profile::confirm(&early.profile);
+    if let Err(error) = initialize_studio_process_identity() {
         report_launch_profile_error(&error.to_string());
         std::process::exit(2);
     }
@@ -267,11 +211,8 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     Some(early.passthrough_args)
 }
 
-fn initialize_nightly_process_identity() -> Result<(), process_identity::IdentityError> {
-    process_identity::initialize(
-        build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1,
-        deckcraft_ui_egui::os_window::id_for(deckcraft_ui_egui::os_window::LaunchIdentity::NightlyV1),
-    )
+fn initialize_studio_process_identity() -> Result<(), process_identity::IdentityError> {
+    process_identity::initialize(studio_profile::id())
 }
 
 /// Whether a refusal may also open a native message box. Standard error always carries the reason;
@@ -288,13 +229,13 @@ fn report_launch_profile_error(error: &str) {
         || cfg!(target_os = "macos")
         || (cfg!(target_os = "linux") && ["DISPLAY", "WAYLAND_DISPLAY"].into_iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())));
     if refusal_dialog(build_flavor::COMPILED, desktop_session, cfg!(target_os = "macos")) {
-        if let Err(error) = initialize_nightly_process_identity() {
+        if let Err(error) = initialize_studio_process_identity() {
             eprintln!("DeckCraft launch profile: {error}");
             return;
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let _ = rfd::MessageDialog::new()
-            .set_title("DeckCraft Nightly")
+            .set_title("Aha Limelight Nightly")
             .set_description(error)
             .set_level(rfd::MessageLevel::Error)
             .set_buttons(rfd::MessageButtons::Ok)
@@ -308,6 +249,12 @@ fn report_launch_profile_error(error: &str) {
 pub(crate) const LOG_DIR: &str = "logs";
 
 fn main() -> eframe::Result {
+    studio_profile::guard();
+    // An upstream helper invocation is never an ordinary file-open request.
+    if std::env::args_os().skip(1).any(|arg| arg == "--finish-update" || arg.to_string_lossy().starts_with("--finish-update=")) {
+        eprintln!("This edition does not accept update helpers. Use Aha Store.");
+        return Ok(());
+    }
     let Some(arguments) = prepare_launch() else { return Ok(()) };
     let nightly = launch_profile::current().is_nightly();
     // Nightly session health: the record names this window's owner and survives an abnormal end.
@@ -327,31 +274,21 @@ fn main() -> eframe::Result {
     let exit_notice = notice_shown.clone();
     // The engine's first Session chains its panic hook to the platform crash hook.
     let logger = logs::install(NAMES);
-    logs::crash::install("DeckCraft", env!("CARGO_PKG_VERSION"), None);
-    // Nightly is managed by ArtCraft Launcher: no stable self-update helper runs in it.
-    if !nightly
-        && let Some(done) = craft_update::self_update::finish(&deckcraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>())
-    {
-        if let Err(e) = done {
-            eprintln!("DeckCraft update helper failed: {e}");
-            std::process::exit(1);
-        }
-        return Ok(());
-    }
+    logs::crash::install("Aha Limelight", env!("CARGO_PKG_VERSION"), None);
     let launch = startup(nightly, arguments.into_iter().map(|a| a.to_string_lossy().into_owned())).unwrap_or_else(|error| {
         eprintln!("error: {error}\nFor more information, try '--help'.");
         std::process::exit(USAGE_EXIT_CODE);
     });
-    let (control, files, sample, show) = match launch {
+    let (files, sample, show) = match launch {
         Startup::Help => {
             print!("{USAGE}");
             return Ok(());
         }
         Startup::Version => {
-            println!("deckcraft {}", env!("CARGO_PKG_VERSION"));
+            println!("{}", studio_version_line());
             return Ok(());
         }
-        Startup::Run { control, files, sample, show } => (control, files, sample, show),
+        Startup::Run { files, sample, show } => (files, sample, show),
     };
     log::info!("DeckCraft {} ({} {})", deckcraft_ui_egui::flavor::version(), std::env::consts::OS, std::env::consts::ARCH);
 
@@ -368,7 +305,7 @@ fn main() -> eframe::Result {
             }
         }
     }
-    logs::crash::install("DeckCraft", env!("CARGO_PKG_VERSION"), log_dir);
+    logs::crash::install("Aha Limelight", env!("CARGO_PKG_VERSION"), log_dir);
     #[cfg(all(unix, not(target_os = "macos")))]
     let backend = match display::choose_from_env() {
         display::Choice::X11 => Backend::X11,
@@ -385,12 +322,13 @@ fn main() -> eframe::Result {
     let decision = decide_for(PREFIX, backend, if cfg!(target_os = "macos") { TitleBarPref::Integrated } else { TitleBarPref::System });
     let spec = AppSpec::new(
         deckcraft_ui_egui::os_window::app_id(),
-        deckcraft_ui_egui::os_window::name_for(deckcraft_ui_egui::os_window::identity()),
+        if nightly { "Aha Limelight Nightly" } else { "Aha Limelight" },
         Defaults::new([1440.0, 900.0], [900.0, 560.0]),
     )
     .shell_info(ShellInfo::default().backend(backend))
     .frame(decision.clone());
     let mut options = native_options(&spec);
+    options.persistence_path = Some(studio_profile::root().join("eframe.ron"));
     options.viewport = options.viewport.with_drag_and_drop(true);
     if let Some(icon) = app_icon() {
         options.viewport = options.viewport.with_icon(icon);
@@ -450,38 +388,12 @@ fn main() -> eframe::Result {
             } else {
                 app_dirs::config_dir().map_or(Location::Memory, Location::Dir)
             };
-            let settings_location = settings.clone();
             let (mut platform, panels) = desktop_platform(install, settings, wake, at_exit);
             platform.intake = Some(intake);
             // The output device clocks media; disabling audio leaves playback silent.
             platform.audio_out =
                 std::env::var_os("DECKCRAFT_NO_AUDIO").is_none().then(|| Box::new(audio::CpalOut::default()) as Box<dyn deckcraft_media::AudioOut>);
-            let mut listening = None;
-            if let Some(port) = control.port {
-                let token = control.server_token().unwrap_or_else(|error| {
-                    eprintln!("error: {error}\nFor more information, try '--help'.");
-                    std::process::exit(USAGE_EXIT_CODE);
-                });
-                eprintln!("deckcraft: {}", control.token_notice(&token));
-                let limits = ServerLimits::default().max_request(256 << 20).max_response(256 << 20);
-                match listen_with(port, token, WindowHost::of(ctx), limits) {
-                    Ok((rx, server)) => {
-                        log::info!("control server listening on {}", server.addr);
-                        platform.control = Some(ControlChannel::new(rx));
-                        listening = Some(server);
-                    }
-                    Err(error) => log::error!("control server: {error}"),
-                }
-            }
             let mut app = SlideApp::new(ctx, platform)?;
-            // A nightly and a run without preferences let no agents into the window.
-            if !nightly && let Location::Dir(dir) = &settings_location {
-                app.with_agents(agents_link(ctx, dir.clone(), control.port.is_some(), listening.as_ref()));
-            }
-            if !nightly {
-                // Nightly is managed by ArtCraft Launcher: no self-update prompt or stable feed.
-                app.enable_update_checks();
-            }
             // Finder can't make an app the default for a file type while it runs from a disk image
             // or a quarantine location (#1305). A standing notice, not a status message: opening
             // the file Finder launched us with clears the status.
@@ -503,9 +415,9 @@ fn main() -> eframe::Result {
                 deckcraft_engine::spell::set_user_dictionary_path(dictionary);
             }
             if session_unavailable {
-                app.set_status("Another DeckCraft Nightly window owns this profile: its session health is unavailable here.");
+                app.set_status("Another Aha Limelight Nightly window owns this profile: its session health is unavailable here.");
             } else if previous_unclean {
-                app.set_status("DeckCraft Nightly closed unexpectedly last time.");
+                app.set_status("Aha Limelight Nightly closed unexpectedly last time.");
                 creator_notice.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             if sample && let Err(e) = deckcraft_engine::sample::open_sample(&mut app.session) {
@@ -518,12 +430,22 @@ fn main() -> eframe::Result {
             if show {
                 app.start_show(0, false);
             }
-            Ok(Box::new(App { app, panels, _control: listening }))
+            Ok(Box::new(App { app, panels }))
         }),
     );
     // The exit hook normally finished it already; this covers a start that never created a window.
     nightly_session::finish_once(&session, notice_shown.load(std::sync::atomic::Ordering::Relaxed));
     result
+}
+
+// Both the standalone probe and the later parser must report the same compiled edition.
+fn studio_version_line() -> String {
+    let version = env!("DECKCRAFT_BUILT_VERSION");
+    match build_flavor::COMPILED {
+        build_flavor::BuildFlavor::Stable => format!("aha-limelight {version}"),
+        // Preserve the exact legacy technical Nightly line, not a stable app alias.
+        build_flavor::BuildFlavor::NightlyV1 => format!("DeckCraft {}", build_flavor::version(build_flavor::COMPILED, version)),
+    }
 }
 
 #[cfg(test)]
@@ -544,7 +466,7 @@ mod tests {
     #[test]
     fn the_delimiter_ends_the_flags_and_leaves_only_files() {
         let launch = startup(true, ["--", "--control", "deck.pptx"].map(str::to_string)).unwrap();
-        assert!(matches!(&launch, Startup::Run { control, .. } if control.port.is_none()));
+        assert!(startup(false, ["--control", "1234"].map(str::to_string)).is_err());
         if let Startup::Run { files, .. } = launch {
             assert_eq!(files, ["--control".to_string(), "deck.pptx".to_string()]);
         }
@@ -554,7 +476,7 @@ mod tests {
     #[test]
     fn both_crates_agree_on_the_compiled_channel() {
         assert_eq!(build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1, deckcraft_ui_egui::flavor::is_nightly());
-        assert_eq!(deckcraft_ui_egui::os_window::name_for(deckcraft_ui_egui::os_window::LaunchIdentity::NightlyV1), "DeckCraft Nightly");
+        assert_eq!(deckcraft_ui_egui::os_window::name_for(deckcraft_ui_egui::os_window::LaunchIdentity::NightlyV1), "Aha Limelight Nightly");
     }
 
     /// Repeated exit paths must not finish a successor's Nightly record or start an update twice.
@@ -565,7 +487,7 @@ mod tests {
         let counted = runs.clone();
         let install = InstallSpec::new(ShellInfo::default(), Arc::new(craft::window::system::SystemWindows));
         let (platform, panels) = desktop_platform(install, Location::Memory, Wake::none(), Some(Box::new(move || counted.set(counted.get() + 1))));
-        let mut app = App { app: SlideApp::new(&ctx, platform).unwrap(), panels, _control: None };
+        let mut app = App { app: SlideApp::new(&ctx, platform).unwrap(), panels };
         assert_eq!(runs.get(), 0);
         app.app.leave();
         assert_eq!(runs.get(), 1);

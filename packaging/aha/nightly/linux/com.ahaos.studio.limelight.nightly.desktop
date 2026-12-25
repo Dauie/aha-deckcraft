@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Aha Limelight Nightly
+GenericName=Presentation
+Comment=Create and present slide decks
+Exec=aha-limelight-nightly %F
+TryExec=aha-limelight-nightly
+Icon=com.ahaos.studio.limelight.nightly
+Terminal=false
+StartupNotify=true
+StartupWMClass=com.ahaos.studio.limelight.nightly
+Categories=Office;Presentation;
+MimeType=application/x-deckcraft;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.openxmlformats-officedocument.presentationml.template;application/vnd.openxmlformats-officedocument.presentationml.slideshow;application/vnd.ms-powerpoint;
+Keywords=presentation;slides;slide show;deck;pptx;keynote;powerpoint;

@@ -2,7 +2,7 @@
 //! Wayland compositors' window rules can match them.
 
 /// Matches the `.desktop` file and hicolor icon name, so Wayland docks pick up the icon.
-pub const APP_ID: &str = "ai.storyteller.deckcraft";
+pub const APP_ID: &str = "com.ahaos.studio.limelight";
 
 /// Immutable startup identity. The desktop selects it before any UI service is created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub fn identity() -> LaunchIdentity {
 pub const fn id_for(identity: LaunchIdentity) -> &'static str {
     match identity {
         LaunchIdentity::Stable => APP_ID,
-        LaunchIdentity::NightlyV1 => "ai.storyteller.deckcraft.nightly-v1",
+        LaunchIdentity::NightlyV1 => "com.ahaos.studio.limelight.nightly",
     }
 }
 
@@ -41,13 +41,14 @@ pub fn app_id() -> &'static str {
 
 pub const fn name_for(identity: LaunchIdentity) -> &'static str {
     match identity {
-        LaunchIdentity::Stable => "DeckCraft",
-        LaunchIdentity::NightlyV1 => "DeckCraft Nightly",
+        LaunchIdentity::Stable => "Aha Limelight",
+        LaunchIdentity::NightlyV1 => "Aha Limelight Nightly",
     }
 }
 
-pub const fn stable_services_for(identity: LaunchIdentity) -> bool {
-    matches!(identity, LaunchIdentity::Stable)
+pub const fn stable_services_for(_identity: LaunchIdentity) -> bool {
+    // Upstream update/control/agent services are unavailable in both Aha channels.
+    false
 }
 
 pub fn stable_services_allowed() -> bool {
@@ -62,7 +63,22 @@ mod tests {
     fn nightly_identity_is_distinct_and_never_enables_stable_services() {
         assert_ne!(id_for(LaunchIdentity::Stable), id_for(LaunchIdentity::NightlyV1));
         assert_ne!(name_for(LaunchIdentity::Stable), name_for(LaunchIdentity::NightlyV1));
-        assert!(stable_services_for(LaunchIdentity::Stable));
+        assert!(!stable_services_for(LaunchIdentity::Stable));
         assert!(!stable_services_for(LaunchIdentity::NightlyV1));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn studio_channel_names_are_exact() {
+    assert_eq!(name_for(LaunchIdentity::Stable), "Aha Limelight");
+    assert_eq!(name_for(LaunchIdentity::NightlyV1), "Aha Limelight Nightly");
+}
+
+#[test]
+fn studio_window_and_bundle_ids_match_the_edition() {
+    assert_eq!(id_for(LaunchIdentity::Stable), "com.ahaos.studio.limelight");
+    assert_eq!(id_for(LaunchIdentity::NightlyV1), "com.ahaos.studio.limelight.nightly");
+    assert_eq!(name_for(LaunchIdentity::Stable), "Aha Limelight");
+    assert_eq!(name_for(LaunchIdentity::NightlyV1), "Aha Limelight Nightly");
 }
