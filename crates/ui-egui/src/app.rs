@@ -161,6 +161,8 @@ impl SlideApp {
             canvas_menu: None,
             caret_blink: None,
             selection_ime: Default::default(),
+            typed_after_click: Vec::new(),
+            slide_text: None,
             last_fill: json!("accent1"),
             last_outline: json!("tx1"),
             last_font_color: None,
@@ -475,6 +477,7 @@ impl SlideApp {
                 app.shell_body_end(ui);
             })
             .show(ui, self);
+        self.keyboard_after_click(&ctx);
         self.perf.frame_ms = craft::platform::clock::monotonic_ms() - started;
         self.issue_captures(ui);
     }

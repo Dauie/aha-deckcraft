@@ -197,6 +197,10 @@ pub struct SlideApp {
     pub(crate) caret_blink: Option<bool>,
     /// The input method context of the selected shape the canvas composes for (`text_host::show_selection_ime`).
     pub(crate) selection_ime: egui::ime_context::ImeContextTracker,
+    /// Text typed right after a click, until the slide has handled that click.
+    pub(crate) typed_after_click: Vec<String>,
+    /// The text box last shown on the slide.
+    pub(crate) slide_text: Option<egui::Id>,
     /// Shape Fill's last command colour, initially Accent 1.
     pub last_fill: Value,
     /// Shape Outline's last command colour, initially Text 1.
