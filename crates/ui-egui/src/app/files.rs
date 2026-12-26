@@ -1060,6 +1060,10 @@ impl SlideApp {
                 }
             }
             Picked::Downloaded(name) => {
+                // The browser has the presentation, so nothing up to its snapshot is unsaved. The page holds no file of it.
+                if let Some(snapshot) = transfer.source.document_snapshot() {
+                    let _ = mark_saved_snapshot(&mut self.session, uid, snapshot.clone(), None);
+                }
                 self.set_status(format!("Downloaded {name}"));
                 SaveOutcome::Downloaded
             }

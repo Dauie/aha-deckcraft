@@ -205,6 +205,9 @@ impl eframe::App for WebShell {
         self.app.logic(ctx);
         if let Some(bridge) = &self.bridge {
             bridge.report_dirty(&self.app);
+        } else {
+            // Closing or reloading the tab asks first while a presentation is unsaved.
+            craft::quit::web::hold_leave(self.app.session.documents().iter().any(|d| d.is_dirty()));
         }
         if self.app.show.is_none()
             && let Some(host) = self.app.services.presenter.as_mut()

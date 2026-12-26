@@ -437,6 +437,43 @@ fn save_of_native_bytes_under_an_unsupported_name_suggests_a_native_copy() {
     assert_eq!(files.file(backup), Some(original));
 }
 
+/// The web page asks before it is left while a presentation is unsaved, so a finished download has to count as saved.
+#[test]
+fn a_downloaded_presentation_is_saved_until_the_next_edit() {
+    let files = Arc::new(ScriptedFiles::held().in_browser());
+    let mut h = harness(Session::with_new(), files.clone());
+    let dirty = |h: &Harness<'_, SlideApp>| h.state().session.active().unwrap().is_dirty();
+    let downloaded = |name: &str| Picked::Downloaded(name.into());
+    for save_as in [false, true] {
+        h.state_mut().run("slide.new", json!({})).unwrap();
+        if save_as {
+            h.state_mut().save_as_dialog("pptx");
+        } else {
+            h.state_mut().save();
+        }
+        h.run_steps(2);
+        assert!(dirty(&h), "a save that is still waiting has saved nothing");
+        assert!(files.answer(downloaded("Talk")).is_some());
+        h.run_steps(2);
+        assert!(!dirty(&h), "save as: {save_as}");
+        assert_eq!(h.state().session.active().unwrap().path, None, "the page holds no file of it");
+    }
+
+    // An edit made while the browser was saving is not in the file, and an export is no save.
+    h.state_mut().run("slide.new", json!({})).unwrap();
+    h.state_mut().save();
+    h.run_steps(2);
+    h.state_mut().run("slide.new", json!({})).unwrap();
+    assert!(files.answer(downloaded("Talk")).is_some());
+    h.run_steps(2);
+    assert!(dirty(&h));
+    h.state_mut().export_as("pdf", json!({"dpi": 36}));
+    h.run_steps(2);
+    assert!(files.answer(downloaded("Talk.pdf")).is_some());
+    h.run_steps(2);
+    assert!(dirty(&h));
+}
+
 #[test]
 fn save_as_to_an_unwritable_extension_is_refused() {
     let files = Arc::new(ScriptedFiles::answering([Picked::Saved { path: PathBuf::from("other.pptm"), file_type: None }]));
