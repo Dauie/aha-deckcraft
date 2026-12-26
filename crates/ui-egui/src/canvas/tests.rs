@@ -395,6 +395,34 @@ fn letters_right_after_a_click_beside_a_shape_leave_that_shape_alone() {
     }
 }
 
+/// Letters pressed in a slide show, before and after a click in it, change nothing on the slide behind it.
+#[test]
+fn letters_in_a_slide_show_leave_the_slide_alone() {
+    let mut typed = Vec::new();
+    for editing in [true, false] {
+        let mut h = harness();
+        h.state_mut().ui.presenter_view = false;
+        let (id, p) = empty_title(&mut h);
+        click_and_type_at_once(&mut h, p, 1, "Title", Arrive::Apart);
+        if !editing {
+            h.state_mut().run("text.exit", json!({})).unwrap();
+            h.state_mut().run("edit.select", json!({"ids": [id.0]})).unwrap();
+            h.run_steps(3);
+        }
+        assert_eq!(text_of(&h, id), "Title");
+        assert_eq!(h.state().session.active().unwrap().selection.text.is_some(), editing);
+        h.state_mut().start_show(0, false);
+        h.run_steps(3);
+        h.event(Event::Text("x".into()));
+        h.run_steps(3);
+        let before = text_of(&h, id);
+        click_and_type_at_once(&mut h, pos2(600.0, 400.0), 1, "yz", Arrive::Apart);
+        assert!(h.state().show.is_some());
+        typed.push((editing, before, text_of(&h, id)));
+    }
+    assert!(typed.iter().all(|(_, before, after)| before == "Title" && after == "Title"), "{typed:#?}");
+}
+
 /// Double-clicking a table cell edits it with the caret drawn in that cell, where clicked.
 #[test]
 fn double_click_in_a_table_cell_shows_the_caret_there() {

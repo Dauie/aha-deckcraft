@@ -105,8 +105,11 @@ impl SlideApp {
 
     /// Whether this pass's letters are the slide's to type: nothing has the keyboard, or only the slide's canvas has it,
     /// which a click gives it and which takes no letters. The slide's text box is handed its own letters when the pass
-    /// begins, unless a press has just closed it.
+    /// begins, unless a press has just closed it. A slide show covers the slide, so nothing is typed there unseen.
     fn slide_takes_letters(&self, ctx: &egui::Context) -> bool {
+        if self.show.is_some() {
+            return false;
+        }
         if !focus::has_any(ctx) {
             return true;
         }
