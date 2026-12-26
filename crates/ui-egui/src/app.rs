@@ -324,8 +324,9 @@ impl SlideApp {
     /// Additional layout passes read that input and apply only their own events.
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Before an agent's input is added, which is in steps already. Text on a slide is typed into the
-        // app's own editor, which egui does not know as a field.
-        let on_slide = self.session.active().is_some_and(|st| st.selection.text.is_some());
+        // app's own editor, which egui does not know as a field. It stays selected behind whatever covers the slide.
+        let covered = self.show.is_some() || self.backstage_open() || self.palette_open || crate::dialogs::modal_open(ctx);
+        let on_slide = !covered && self.session.active().is_some_and(|st| st.selection.text.is_some());
         let place = if on_slide { Place::Field } else { Place::of(ctx) };
         self.keystrokes.hand_over(ctx, raw, place);
         // Commands the keys and clicks an agent queued fire here, held to its folders.

@@ -88,3 +88,14 @@ fn the_control_of_a_running_app_is_refused() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Settings of a launcher or a control channel in the environment are refused, whatever the command.
+#[test]
+fn inherited_control_settings_are_refused() {
+    for name in ["DECKCRAFT_CONTROL_PORT", "DECKCRAFT_AUTOMATION_READ_ROOT", "AHA_LIMELIGHT_PROFILE_ROOT"] {
+        let out = Command::new(crate::deckcraft_cli()).env(name, "7979").arg("--version").output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{name}: {err}");
+        assert!(err.contains(NO_OPTIONS) && out.stdout.is_empty(), "{name}: {err}");
+    }
+}

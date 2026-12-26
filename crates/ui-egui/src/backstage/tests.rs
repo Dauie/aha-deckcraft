@@ -814,7 +814,8 @@ fn start_screen_ignores_text_paste_and_ime_while_file_keys_navigate() {
         egui::Event::Ime(egui::ImeEvent::Commit("あ".into())),
     ]);
     h.key_press(Key::ArrowDown);
-    h.run_steps(2);
+    // The paste, the input method and the arrow each have a frame of their own.
+    h.run_steps(8);
     assert!(h.state().session.documents().is_empty());
     assert!(h.state().status.is_none());
     assert_eq!(page(&h), Some(Page::New));
