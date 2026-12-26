@@ -221,7 +221,7 @@ pub struct SlideApp {
     pub thesaurus_query: String,
     /// Whether the embedding host has disabled Presenter View for this app instance.
     pub(crate) presenter_disabled: bool,
-    /// Hide only the community link in the About dialog and File page for embedded Web startup.
+    /// Hide only the community link in the About dialog and on the File page: always in the web build.
     pub(crate) hide_about_community_link: bool,
     /// The running slide show.
     pub show: Option<show::Show>,

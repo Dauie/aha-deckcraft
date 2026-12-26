@@ -173,7 +173,8 @@ impl SlideApp {
             squiggles,
             thesaurus_query: String::new(),
             presenter_disabled: false,
-            hide_about_community_link: false,
+            // This edition's web page has no community of its own; the credits name the original project.
+            hide_about_community_link: cfg!(target_arch = "wasm32"),
             show: None,
             anim_preview: None,
             reuse_target: None,
@@ -210,7 +211,7 @@ impl SlideApp {
         Ok(app)
     }
 
-    /// Hide the community link in About for an embedding Web page.
+    /// Hide the community link in About and on the File page. The web build always does.
     pub fn hide_about_community_link(&mut self) {
         self.hide_about_community_link = true;
     }
