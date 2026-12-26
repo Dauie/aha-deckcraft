@@ -1,6 +1,7 @@
 pub(crate) mod catalog;
 pub(crate) mod scheme;
 
+use super::keystrokes::Place;
 use super::services::Services;
 use super::state::{FilePlace, FilePurpose, LocatedPlace, RECENT_MAX, ViewMode};
 use super::{
@@ -134,6 +135,7 @@ impl SlideApp {
             notices,
             palette_open: false,
             palette_recents: Vec::new(),
+            keystrokes: Default::default(),
             palette_state: Default::default(),
             guide_selection: Default::default(),
             catalog,
@@ -321,6 +323,11 @@ impl SlideApp {
     /// Supplies commands and root values once before the frame's first input pass.
     /// Additional layout passes read that input and apply only their own events.
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Before an agent's input is added, which is in steps already. Text on a slide is typed into the
+        // app's own editor, which egui does not know as a field.
+        let on_slide = self.session.active().is_some_and(|st| st.selection.text.is_some());
+        let place = if on_slide { Place::Field } else { Place::of(ctx) };
+        self.keystrokes.hand_over(ctx, raw, place);
         // Commands the keys and clicks an agent queued fire here, held to its folders.
         let roots = self.agent_scope();
         deckcraft_engine::file_access::confine(roots.as_ref(), || self.input_pass(ctx, raw));

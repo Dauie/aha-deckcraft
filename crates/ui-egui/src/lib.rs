@@ -25,6 +25,7 @@ pub mod eyedropper;
 pub mod flavor;
 pub mod i18n;
 pub mod icons;
+pub mod keystrokes;
 pub mod media;
 pub mod menus;
 pub mod opening;
@@ -133,6 +134,8 @@ struct InputTarget {
 
 /// Presentation sessions and the transient state of their window.
 pub struct SlideApp {
+    /// Keys of a slow frame that wait for the next ones.
+    keystrokes: keystrokes::Keystrokes,
     /// Shared services also installed on the window context.
     pub(crate) host: craft::host::Host,
     control: Option<craft::automation::control::ControlChannel>,
@@ -284,6 +287,8 @@ mod compare_tests;
 mod datetime_tests;
 #[cfg(test)]
 mod eyedropper_tests;
+#[cfg(test)]
+mod fast_typing_tests;
 #[cfg(test)]
 mod field_frame_tests;
 #[cfg(test)]
