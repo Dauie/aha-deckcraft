@@ -225,6 +225,8 @@ pub struct DocState {
     pub saved_doc: Arc<Presentation>,
     /// The browser file for `saved_doc` was successfully replaced by another open presentation.
     saved_file_replaced: bool,
+    /// Safe name for a future picker if the browser chose a different extension for our bytes.
+    pub browser_save_suggestion: Option<String>,
     /// The themes read when this document opened, keyed by its original masters.
     opened_themes: Vec<cmd::design::OpenedTheme>,
     pub interaction: Option<Interaction>,
@@ -268,6 +270,7 @@ impl DocState {
         DocState {
             saved_doc: doc.clone(),
             saved_file_replaced: false,
+            browser_save_suggestion: None,
             opened_themes: Vec::new(),
             doc,
             selection: Selection::default(),

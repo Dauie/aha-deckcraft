@@ -469,26 +469,30 @@ mod tests {
         assert!(crate::dialogs::top_dialog(&h.ctx).is_some());
     }
 
+    type Completions = std::rc::Rc<std::cell::RefCell<Vec<crate::CompletedBrowserSave>>>;
+
+    fn with_retained_browser_saves(session: Session) -> (egui_kittest::Harness<'static, SlideApp>, Arc<craft::host::ScriptedFiles>, Completions) {
+        let completed = Completions::default();
+        let take = completed.clone();
+        let services = Services { take_browser_saves: Some(Box::new(move || std::mem::take(&mut *take.borrow_mut()))), ..Default::default() };
+        let (h, files) = with_delayed_browser_saves(session, services);
+        (h, files, completed)
+    }
+
     #[test]
     fn a_successful_replacement_rechecks_a_previously_clean_close() {
-        use std::cell::RefCell;
-        use std::rc::Rc;
         use crate::CompletedBrowserSave;
-
         let mut session = Session::with_new();
         let first = session.active().unwrap().uid;
         session.execute("file.new", &json!({})).unwrap();
         let second = session.active().unwrap().uid;
-        let completed = Rc::new(RefCell::new(Vec::new()));
-        let take = completed.clone();
-        let services = Services { take_browser_saves: Some(Box::new(move || std::mem::take(&mut *take.borrow_mut()))), ..Default::default() };
-        let (mut h, files) = with_delayed_browser_saves(session, services);
+        let (mut h, files, completed) = with_retained_browser_saves(session);
         assert!(matches!(h.state_mut().save_document(second), SaveOutcome::Pending));
         let ticket = h.state().pending_files.last().unwrap().ticket;
         h.state_mut().session.set_active(0);
         h.state_mut().close_presentation();
         files.answer_to(ticket, craft::host::Picked::Saved { path: "Talk.deckcraft".into(), file_type: None });
-        completed.borrow_mut().push(CompletedBrowserSave { ticket, displaced: Some(first) });
+        completed.borrow_mut().push(CompletedBrowserSave { ticket, displaced: Some(first), suggested_name: None });
         h.run_steps(4);
         let original = h.state().session.documents().iter().find(|d| d.uid == first).unwrap();
         assert!(Arc::ptr_eq(&original.doc, &original.saved_doc));
@@ -498,18 +502,12 @@ mod tests {
 
     #[test]
     fn browser_save_answers_follow_write_order_not_picker_order() {
-        use std::cell::RefCell;
-        use std::rc::Rc;
         use crate::CompletedBrowserSave;
-
         let mut session = Session::with_new();
         let first = session.active().unwrap().uid;
         session.execute("file.new", &json!({})).unwrap();
         let second = session.active().unwrap().uid;
-        let completed = Rc::new(RefCell::new(Vec::new()));
-        let take = completed.clone();
-        let services = Services { take_browser_saves: Some(Box::new(move || std::mem::take(&mut *take.borrow_mut()))), ..Default::default() };
-        let (mut h, files) = with_delayed_browser_saves(session, services);
+        let (mut h, files, completed) = with_retained_browser_saves(session);
         assert!(matches!(h.state_mut().save_document(first), SaveOutcome::Pending));
         let saving_a_copy = h.state().pending_files.last().unwrap().ticket;
         assert!(matches!(h.state_mut().save_document(second), SaveOutcome::Pending));
@@ -519,12 +517,54 @@ mod tests {
         files.answer_to(replacing_original, craft::host::Picked::Saved { path: "Original.deckcraft".into(), file_type: None });
         files.answer_to(saving_a_copy, craft::host::Picked::Saved { path: "Copy.deckcraft".into(), file_type: None });
         completed.borrow_mut().extend([
-            CompletedBrowserSave { ticket: replacing_original, displaced: Some(first) },
-            CompletedBrowserSave { ticket: saving_a_copy, displaced: None },
+            CompletedBrowserSave { ticket: replacing_original, displaced: Some(first), suggested_name: None },
+            CompletedBrowserSave { ticket: saving_a_copy, displaced: None, suggested_name: None },
         ]);
         h.state_mut().take_file_answers();
         assert!(!h.state().blocks_browser_leave());
         assert_eq!(h.state().session.documents()[0].path.as_deref(), Some("Copy.deckcraft"));
+    }
+
+    #[test]
+    fn picked_export_holds_close_and_invalidates_the_replaced_file() {
+        let mut session = Session::with_new();
+        let owner = session.active().unwrap().uid;
+        let original = session.active().unwrap().doc.clone();
+        deckcraft_engine::cmd::file::mark_saved_snapshot(&mut session, owner, original, Some("Original.pptx".into())).unwrap();
+        session.execute("file.new", &json!({})).unwrap();
+        let exporter = session.active().unwrap().uid;
+        let (mut h, files, completed) = with_retained_browser_saves(session);
+        h.state_mut().export_as("pptx", json!({}));
+        let ticket = h.state().pending_files.last().unwrap().ticket;
+        assert!(h.state().blocks_browser_leave(), "a picked export can displace an otherwise clean file");
+        h.state_mut().session.set_active(0);
+        h.state_mut().close_presentation();
+        h.run_steps(2);
+        assert_eq!(h.state().session.documents().len(), 2);
+        files.answer_to(ticket, craft::host::Picked::Saved { path: "Original.pptx".into(), file_type: None });
+        completed.borrow_mut().push(crate::CompletedBrowserSave { ticket, displaced: Some(owner), suggested_name: None });
+        h.run_steps(4);
+        assert!(h.state().session.documents().iter().any(|doc| doc.uid == owner && doc.is_dirty()));
+        let copy_source = h.state().session.documents().iter().find(|doc| doc.uid == exporter).unwrap();
+        assert!(copy_source.path.is_none(), "export must not adopt the file");
+        assert!(crate::dialogs::top_dialog(&h.ctx).is_some());
+    }
+
+    #[test]
+    fn mismatched_picker_suffix_records_the_actual_file_and_suggests_the_encoded_format() {
+        let session = Session::with_new();
+        let uid = session.active().unwrap().uid;
+        let (mut h, files, completed) = with_retained_browser_saves(session);
+        assert!(matches!(h.state_mut().save_document(uid), SaveOutcome::Pending));
+        let ticket = h.state().pending_files.last().unwrap().ticket;
+        files.answer_to(ticket, craft::host::Picked::Saved { path: "Copy.pptx".into(), file_type: None });
+        completed.borrow_mut().push(crate::CompletedBrowserSave { ticket, displaced: None, suggested_name: Some("Safe.deckcraft".into()) });
+        h.state_mut().take_file_answers();
+        let saved = h.state().session.active().unwrap();
+        assert_eq!(saved.path.as_deref(), Some("Copy.pptx"));
+        assert_eq!(h.state().ui.recent.first().map(String::as_str), Some("Copy.pptx"));
+        assert_eq!(crate::app::files::save_target(saved), ("Safe.deckcraft".into(), "deckcraft", None));
+        assert!(!saved.is_dirty());
     }
 
     /// The bug this prevents: Save in the Close question on the web closed the presentation when its download

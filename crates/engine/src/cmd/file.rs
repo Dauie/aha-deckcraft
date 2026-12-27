@@ -1037,12 +1037,24 @@ where
 /// Records the serialized snapshot as the saved state of its originating document.
 /// Leaves later edits dirty and never switches or redirects a closed document.
 pub fn mark_saved_snapshot(s: &mut Session, uid: u64, snapshot: std::sync::Arc<deckcraft_model::Presentation>, path: Option<String>) -> Result<()> {
+    mark_saved_snapshot_with_suggestion(s, uid, snapshot, path, None)
+}
+
+/// Like `mark_saved_snapshot`, keeping a separate next-picker suggestion for standalone web saves.
+pub fn mark_saved_snapshot_with_suggestion(
+    s: &mut Session,
+    uid: u64,
+    snapshot: std::sync::Arc<deckcraft_model::Presentation>,
+    path: Option<String>,
+    suggested_name: Option<String>,
+) -> Result<()> {
     let st = s.docs.iter_mut().find(|d| d.uid == uid).ok_or_else(|| EngineError::Other("the presentation is closed".into()))?;
     st.saved_doc = snapshot;
     st.saved_file_replaced = false;
     if path.is_some() {
         st.path = path;
         st.opened_format = None;
+        st.browser_save_suggestion = suggested_name;
     }
     st.revision += 1;
     if !st.is_dirty()

@@ -4,6 +4,8 @@ use craft::host::PickId;
 pub struct CompletedBrowserSave {
     pub ticket: PickId,
     pub displaced: Option<u64>,
+    /// Picker suggestion after a differently named file was written. Not a saved path.
+    pub suggested_name: Option<String>,
 }
 
 /// Optional browser services.

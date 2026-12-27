@@ -28,8 +28,8 @@ mod kept_files;
 mod presenter;
 #[cfg(any(target_arch = "wasm32", test))]
 mod query_flag;
-#[cfg(target_arch = "wasm32")]
-mod save_dialog;
+#[cfg(any(target_arch = "wasm32", test))]
+mod browser_write_queue;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

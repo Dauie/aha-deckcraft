@@ -4,11 +4,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use craft::host::{PickId, PickRequest, Picked, WriteIntent};
-use deckcraft_engine::cmd::file::{WRITABLE_EXTENSIONS, format_for_path, mark_saved_snapshot, save_bytes, writable_format_for_path};
+use deckcraft_engine::cmd::file::{
+    WRITABLE_EXTENSIONS, format_for_path, mark_saved_snapshot, mark_saved_snapshot_with_suggestion, save_bytes, writable_format_for_path,
+};
 use deckcraft_model::Presentation;
 
 use super::{FilePlace, FilePurpose, FileTarget, LocatedPlace, RECENT_MAX, SlideApp, Target, UiRequest, Value, ViewMode, json, media};
-use crate::PendingFile;
+use crate::{CompletedBrowserSave, PendingFile};
 
 pub(crate) fn smaller_pdf_label() -> &'static str {
     tl!("Smaller PDF (150 DPI)")
@@ -852,7 +854,7 @@ impl SlideApp {
     pub(crate) fn take_file_answers(&mut self) {
         if let Some(take) = &mut self.services.take_browser_saves {
             for outcome in take() {
-                self.take_file_answer(outcome.ticket, outcome.displaced);
+                self.take_file_answer(outcome.ticket, Some(outcome));
             }
         }
         let tickets: Vec<PickId> = self.pending_files.iter().map(|p| p.ticket).collect();
@@ -861,7 +863,7 @@ impl SlideApp {
         }
     }
 
-    fn take_file_answer(&mut self, ticket: PickId, displaced: Option<u64>) {
+    fn take_file_answer(&mut self, ticket: PickId, completion: Option<CompletedBrowserSave>) {
         let Some(answer) = self.host.files().take_answer(ticket) else {
             return;
         };
@@ -870,12 +872,12 @@ impl SlideApp {
         };
         let pending = self.pending_files.remove(at);
         if let FileOperation::Save(transfer) = pending.operation {
-            if let Some(uid) = displaced
+            if let Some(uid) = completion.as_ref().and_then(|done| done.displaced)
                 && matches!(&answer, Picked::Saved { .. })
             {
                 self.session.mark_file_replaced(uid);
             }
-            self.finish_save(transfer, answer);
+            self.finish_save(transfer, answer, completion.and_then(|done| done.suggested_name));
             return;
         }
         match answer {
@@ -942,7 +944,7 @@ impl SlideApp {
                 save_as: false,
                 batch: batch.clone(),
             };
-            self.finish_save(transfer, Picked::Saved { path: PathBuf::from(path), file_type: None });
+            self.finish_save(transfer, Picked::Saved { path: PathBuf::from(path), file_type: None }, None);
             return batch.borrow().outcome.clone();
         }
         self.submit_save(uid, SaveSource::Document(snapshot), vec![(name.clone(), bytes)], &name, own.is_none(), None)
@@ -973,7 +975,11 @@ impl SlideApp {
 
     /// A browser write may displace any retained file, even a different clean presentation's.
     pub fn browser_save_pending(&self) -> bool {
-        self.host.files().browser_saves() && self.pending_files.iter().any(|p| pending_document(p).is_some())
+        self.host.files().browser_saves()
+            && self.pending_files.iter().any(|p| {
+                pending_document(p).is_some()
+                    || (self.services.take_browser_saves.is_some() && matches!(&p.operation, FileOperation::Save(_)))
+            })
     }
 
     /// Holds browser or host navigation while a save is pending or a presentation is unsaved.
@@ -1068,7 +1074,7 @@ impl SlideApp {
         }
     }
 
-    fn finish_save(&mut self, transfer: SaveTransfer, picked: Picked) {
+    fn finish_save(&mut self, transfer: SaveTransfer, picked: Picked, suggested_name: Option<String>) {
         let uid = transfer.batch.borrow().uid;
         let name = transfer.files.first().map(|(name, _)| name.as_str()).unwrap_or("Presentation");
         let records = picked.records_file();
@@ -1076,9 +1082,9 @@ impl SlideApp {
             Picked::Saved { path, .. } => {
                 let result = self.write_saved_files(&transfer, &path).and_then(|()| {
                     if records && let Some(snapshot) = transfer.source.document_snapshot() {
-                        mark_saved_snapshot(&mut self.session, uid, snapshot.clone(), Some(path.to_string_lossy().to_string()))
-                            .map_err(|e| e.to_string())?;
                         let path = path.to_string_lossy().to_string();
+                        mark_saved_snapshot_with_suggestion(&mut self.session, uid, snapshot.clone(), Some(path.clone()), suggested_name)
+                            .map_err(|e| e.to_string())?;
                         self.ui.recent.retain(|p| p != &path);
                         self.ui.recent.insert(0, path);
                         self.ui.recent.truncate(RECENT_MAX);
@@ -1191,6 +1197,11 @@ fn presentation_save_format(path: &str) -> Option<&'static str> {
 pub(crate) fn save_target(doc: &deckcraft_engine::DocState) -> (String, &'static str, Option<String>) {
     use deckcraft_engine::cmd::file::OpenedFileFormat;
 
+    if let Some(suggested) = &doc.browser_save_suggestion
+        && let Some(format) = presentation_save_format(suggested)
+    {
+        return (suggested.clone(), format, None);
+    }
     let Some(current) = doc.path.as_deref().and_then(|p| Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned()) else {
         return (format!("{}.deckcraft", doc.title()), "deckcraft", None);
     };
