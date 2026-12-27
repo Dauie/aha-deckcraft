@@ -102,7 +102,7 @@ pub(super) fn designer(app: &mut SlideApp, ui: &mut Ui) {
         .map(|(id, tip)| (format!("layout:{id}"), Label::from(Word::plain(tip))))
         .collect();
     let themes: Vec<_> =
-        deckcraft_model::theme::builtin_themes().into_iter().map(|theme| (format!("theme:{}", theme.name), Label::from(theme.name))).collect();
+        deckcraft_model::theme::builtin_themes().into_iter().map(|theme| (format!("theme:{}", theme.name), Label::from(crate::theme::design_label(&theme.name).to_string()))).collect();
     let thumbs = Thumbnails::in_context(ui.ctx(), "deckcraft.ideas", ThumbnailOptions::new());
     if ideas.is_empty() {
         Text::new(Word::plain(tl!("Add a title with a picture or some text to get layout ideas."))).shade(Shade::Muted).show(ui);

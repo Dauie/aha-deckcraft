@@ -47,9 +47,9 @@ fn theme_tiles(query: &str, limit: usize, blank: bool) -> Vec<NewTile> {
         tiles.push(NewTile::blank());
     }
     let themes = deckcraft_model::theme::builtin_themes();
-    tiles.extend(themes.iter().filter(|theme| query.is_empty() || theme.name.to_lowercase().contains(&query)).take(limit).map(|theme| NewTile {
+    tiles.extend(themes.iter().filter(|theme| query.is_empty() || crate::theme::design_label(&theme.name).to_lowercase().contains(&query)).take(limit).map(|theme| NewTile {
         key: NewChoice::Theme(theme.name.clone()),
-        label: theme.name.clone(),
+        label: crate::theme::design_label(&theme.name).to_string(),
         detail: String::new(),
         theme: Some(theme.clone()),
     }));
@@ -58,7 +58,7 @@ fn theme_tiles(query: &str, limit: usize, blank: bool) -> Vec<NewTile> {
             key: NewChoice::Sample,
             label: tl!("Sample deck: Northern Lights").into(),
             detail: String::new(),
-            theme: themes.into_iter().find(|theme| theme.name == "Aha Limelight"),
+            theme: themes.into_iter().find(|theme| theme.name == deckcraft_model::theme::DEFAULT_THEME_NAME),
         });
     }
     tiles

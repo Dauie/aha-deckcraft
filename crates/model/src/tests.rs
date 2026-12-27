@@ -15,10 +15,20 @@ fn new_presentation_is_valid() {
     let s = &p.slides[0];
     let (m, l) = p.master_for(s).unwrap();
     assert_eq!(l.unwrap().kind, LayoutType::Title);
-    assert_eq!(m.theme.name, "Aha Limelight");
+    assert_eq!(m.theme.name, "DeckCraft");
     // Title slide has a centred title and a subtitle.
     let kinds: Vec<_> = s.shapes.iter().filter_map(|x| x.ph_type()).collect();
     assert_eq!(kinds, vec![PhType::CtrTitle, PhType::SubTitle]);
+}
+
+#[test]
+fn the_legacy_builtin_theme_reopens_with_its_original_variants() {
+    let mut opened = Theme::default();
+    opened.name = "DeckCraft".into();
+    let variants = theme::theme_variants(&opened);
+    assert_eq!(variants[0].name, "DeckCraft");
+    opened.colors = variants[1].clone();
+    assert_eq!(theme::theme_variants(&opened), variants, "the next variant starts from the stored built-in key, not the selected variant");
 }
 
 #[test]

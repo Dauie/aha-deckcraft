@@ -67,11 +67,14 @@ pub struct Theme {
     pub raw_extra: Option<String>,
 }
 
+/// The built-in theme's serialized name and command key. UI labels may differ.
+pub const DEFAULT_THEME_NAME: &str = "DeckCraft";
+
 impl Default for Theme {
     fn default() -> Self {
         builtin_themes().into_iter().next().unwrap_or_else(|| Theme {
-            name: "Aha Limelight".into(),
-            colors: ColorScheme::new("Aha Limelight", [Rgba::BLACK; 12]),
+            name: DEFAULT_THEME_NAME.into(),
+            colors: ColorScheme::new(DEFAULT_THEME_NAME, [Rgba::BLACK; 12]),
             fonts: FontScheme::default(),
             format: FormatScheme::default(),
             raw_extra: None,
@@ -121,7 +124,7 @@ pub fn default_format() -> FormatScheme {
         })
     };
     FormatScheme {
-        name: "Aha Limelight".into(),
+        name: DEFAULT_THEME_NAME.into(),
         fills: vec![Fill::solid(ph()), grad(110000, 92000), grad(105000, 80000)],
         lines: vec![Line::solid(ph(), 0.75), Line::solid(ph(), 1.0), Line::solid(ph(), 1.5)],
         effects: vec![
@@ -192,9 +195,9 @@ pub fn builtin_themes() -> Vec<Theme> {
     };
     vec![
         t(
-            "Aha Limelight",
+            DEFAULT_THEME_NAME,
             scheme(
-                "Aha Limelight",
+                DEFAULT_THEME_NAME,
                 ["000000", "FFFFFF", "1E2B3C", "EDEBE7", "2E6FD8", "F26B1D", "2EA36F", "8A5CD8", "D83F6B", "E3B21C", "2E6FD8", "7A5BA6"],
             ),
             "Inter",
