@@ -62,7 +62,8 @@ const ICON_128: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/128x128
 struct App {
     app: SlideApp,
     panels: FilePanels,
-    _control: Option<(Listening, TokenFile)>,
+    // Fields of the tuple drop in order: remove the token before releasing its port.
+    _control: Option<(TokenFile, Listening)>,
 }
 
 struct TokenFile(std::path::PathBuf);
@@ -80,6 +81,8 @@ impl Drop for TokenFile {
 fn start_control(port: u16, ctx: &egui::Context) -> Result<(std::sync::mpsc::Receiver<ControlRequest>, Listening, TokenFile), String> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| e.to_string())?;
     let bound = listener.local_addr().map_err(|e| e.to_string())?.port();
+    // Keep the port reserved even if serve_with drops its listener on a startup error.
+    let _reservation = listener.try_clone().map_err(|e| e.to_string())?;
     let path = studio_profile::control_key(bound);
     // Only after binding may this run replace a stale token for the port.
     if let Err(error) = std::fs::remove_file(&path)
@@ -330,6 +333,9 @@ fn main() -> eframe::Result {
         }
         Startup::Run { control, files, sample, show } => (control, files, sample, show),
     };
+    if control.is_some() {
+        deckcraft_engine::spell::set_studio_dictionaries(Some(studio_profile::root().join("Dictionaries")));
+    }
     log::info!("DeckCraft {} ({} {})", deckcraft_ui_egui::flavor::version(), std::env::consts::OS, std::env::consts::ARCH);
 
     // The log file lives under the settings directory; opened after the arguments, so `--help` and
@@ -437,12 +443,12 @@ fn main() -> eframe::Result {
                 Ok((rx, server, file)) => {
                     platform.control = Some(ControlChannel::new(rx));
                     eprintln!("Aha Limelight local control listening on {} (token in {})", server.addr, file.0.display());
-                    Some((server, file))
+                    Some((file, server))
                 }
                 Err(error) => { log::error!("Aha Limelight local control did not start: {error}"); None }
             });
             let mut app = SlideApp::new(ctx, platform)?;
-            if let Some((server, _)) = &listening {
+            if let Some((_, server)) = &listening {
                 use craft::automation::agents::AgentSwitch;
                 use deckcraft_ui_egui::agents::Agents;
                 let agent = Agents::new(None, "Aha Limelight".into(), AgentSwitch::fixed(false, false), Default::default(),

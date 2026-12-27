@@ -55,9 +55,7 @@ pub(super) fn serve(args: &[String]) -> Result<(), String> {
         Box::new(Remote::connect(&format!("127.0.0.1:{port}"), &token).map_err(|e| format!("Aha Limelight control on port {port}: {e}"))?)
     } else {
         let roots = AutomationRoots::new(&roots.read_roots, &roots.write_roots)?;
-        if let Some(dir) = headless_profile()? {
-            deckcraft_engine::spell::set_user_dictionary_path(dir.join("Dictionaries").join("user.dic"));
-        }
+        deckcraft_engine::spell::set_studio_dictionaries(headless_profile()?.map(|dir| dir.join("Dictionaries")));
         let mut session = Headless::new();
         if sample { deckcraft_engine::sample::open_sample(&mut session.session).map_err(|e| e.to_string())?; }
         if let Some(roots) = roots {

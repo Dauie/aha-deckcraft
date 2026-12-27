@@ -2461,6 +2461,7 @@ dependencies = [
  "craft",
  "deckcraft-engine",
  "deckcraft-mcp",
+ "libc",
  "rustix 1.1.6",
  "serde_json",
  "zip 3.0.0",

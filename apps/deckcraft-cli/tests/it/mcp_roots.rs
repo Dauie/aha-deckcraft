@@ -26,7 +26,11 @@ fn tmpdir(tag: &str) -> PathBuf {
 /// Send `calls` (tool name, arguments) to `aha-limelight-cli mcp <args>`; returns whether it exited
 /// cleanly, its stderr, and the stdout lines after `initialize`, one per call.
 fn mcp_session(args: &[&str], calls: &[(&str, Value)]) -> (bool, String, Vec<Value>) {
-    let mut child = bin().arg("mcp").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    mcp_session_with(bin(), args, calls)
+}
+
+fn mcp_session_with(mut bin: Command, args: &[&str], calls: &[(&str, Value)]) -> (bool, String, Vec<Value>) {
+    let mut child = bin.arg("mcp").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     {
         let stdin = child.stdin.as_mut().unwrap();
         writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#).unwrap();
@@ -160,6 +164,36 @@ fn mcp_automation_root_flags_are_checked_up_front() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+#[test]
+fn headless_mcp_without_an_aha_profile_leaves_the_legacy_dictionary_alone() {
+    let home = tmpdir("no-aha-dictionary");
+    let old = if cfg!(target_os = "macos") { home.join("Library/Application Support/DeckCraft/Dictionaries") }
+        else if cfg!(windows) { home.join("DeckCraft/Dictionaries") }
+        else { home.join("deckcraft/dictionaries") };
+    std::fs::create_dir_all(&old).unwrap();
+    let user = old.join("user.dic");
+    std::fs::write(&user, "legacyword\n").unwrap();
+    let calls = [
+        ("run_command", serde_json::json!({"command":"review.addToDictionary","params":{"word":"newword"}})),
+        ("run_command", serde_json::json!({"command":"review.dictionary","params":{"lang":"en-US"}})),
+    ];
+    for override_profile in [false, true] {
+        let mut cmd = bin();
+        cmd.env("HOME", &home).env("APPDATA", &home).env("LOCALAPPDATA", &home)
+            .env("XDG_DATA_HOME", &home).env("DECKCRAFT_DICTIONARIES", &old);
+        if !override_profile { cmd.env_remove("AHA_LIMELIGHT_CONFIG_DIR"); }
+        let (success, stderr, replies) = mcp_session_with(cmd, &["--headless"], &calls);
+        assert!(success, "{stderr}");
+        assert_eq!(replies[0]["result"]["isError"], true);
+        assert!(text(&replies[0]).contains("no folder for the user dictionary"), "{}", replies[0]);
+        assert_eq!(replies[1]["result"]["isError"], false);
+        let dictionary: Value = serde_json::from_str(text(&replies[1])).unwrap();
+        assert_eq!(dictionary["folders"], serde_json::json!([]));
+        assert_eq!(std::fs::read_to_string(&user).unwrap(), "legacyword\n");
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 /// No launcher-driven windows, inherited settings or non-loopback endpoints.
 #[test]
 fn mcp_refuses_implicit_control_or_an_incompatible_connection() {
@@ -175,6 +209,13 @@ fn mcp_refuses_implicit_control_or_an_incompatible_connection() {
     fails(&["--when-closed=error", "--sample"], "Launcher, control and profile options");
     fails(&["--headless", "--connect", "7979"], "--connect cannot be combined");
     fails(&["--connect", "example.invalid:7979"], "loopback address");
+    let missing = tmpdir("missing-profile");
+    let out = bin().env("HOME", &missing).env("LOCALAPPDATA", &missing)
+        .args(["mcp", "--connect", "127.0.0.1:1"]).output().unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("No Aha Limelight profile"), "{out:?}");
+    assert_eq!(std::fs::read_dir(&missing).unwrap().count(), 0);
+    std::fs::remove_dir_all(missing).unwrap();
     let app = run(&["app", "slide.new"]);
     assert!(!app.status.success() && app.stdout.is_empty());
     for name in ["DECKCRAFT_CONTROL_PORT", "DECKCRAFT_AUTOMATION_READ_ROOT", "AHA_LIMELIGHT_PROFILE_ROOT"] {
