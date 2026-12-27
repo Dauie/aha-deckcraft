@@ -1,11 +1,11 @@
 //! DeckCraft desktop app.
 //!
-//! Usage: `deckcraft [--control <port>] [--control-token <token> | --control-token-file <path>] [--sample] [--show] [files…]`
+//! Usage: `aha-limelight [--control <port>] [--sample] [--show] [files…]`
 //! A PowerPoint Show (`.ppsx`) given last starts its slide show, as a double-click does in PowerPoint.
 //! `deckcraft --help` prints the flags and exits. `deckcraft --version` prints the version and exits.
 //!
-//! `--control <port>` (or `DECKCRAFT_CONTROL_PORT`) starts an authenticated localhost JSON-lines server.
-//! Supply `--control-token` or `--control-token-file`, or use the per-launch token printed to stderr.
+//! Explicit Stable `--control <port>` starts an authenticated loopback JSON-lines server.
+//! The per-launch token is in the current Aha profile.
 //! After authentication, a request and reply look like:
 //! `{"id":1,"method":"ui.inspect","params":{}}` → `{"id":1,"ok":true,"result":…}`.
 //! See `deckcraft_ui_egui::control` for the methods.
@@ -35,7 +35,10 @@ mod profile_root;
 
 use std::sync::{Arc, OnceLock};
 
-use craft::automation::args::USAGE_EXIT_CODE;
+use craft::automation::args::{ControlOptions, USAGE_EXIT_CODE, control_port};
+use craft::automation::control::{ControlChannel, ControlRequest};
+use craft::automation::server::{Listening, ServerLimits, serve_with};
+use craft::ui::runtime::windows::WindowHost;
 use craft::behavior::placement::Defaults;
 use craft::dialogs::service::{FilePanels, FileService};
 use craft::host::target::{Backend, ShellInfo};
@@ -59,6 +62,36 @@ const ICON_128: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/128x128
 struct App {
     app: SlideApp,
     panels: FilePanels,
+    _control: Option<(Listening, TokenFile)>,
+}
+
+struct TokenFile(std::path::PathBuf);
+
+impl Drop for TokenFile {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.0)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("could not remove the Aha Limelight control token file: {error}");
+        }
+    }
+}
+
+fn start_control(port: u16, ctx: &egui::Context) -> Result<(std::sync::mpsc::Receiver<ControlRequest>, Listening, TokenFile), String> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    let bound = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let path = studio_profile::control_key(bound);
+    // Only after binding may this run replace a stale token for the port.
+    if let Err(error) = std::fs::remove_file(&path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.to_string());
+    }
+    let key_file = TokenFile(path.clone());
+    let token = ControlOptions { token_file: Some(path), ..Default::default() }.server_token().map_err(|e| e.to_string())?;
+    let limits = ServerLimits::default().max_request(256 << 20).max_response(256 << 20);
+    let (rx, listening) = serve_with(listener, token, WindowHost::of(ctx), limits).map_err(|e| e.to_string())?;
+    Ok((rx, listening, key_file))
 }
 
 impl eframe::App for App {
@@ -108,8 +141,9 @@ fn decode_png(bytes: &[u8]) -> Option<ClipboardImage> {
 }
 
 const USAGE: &str = "\
-Usage: aha-limelight [--sample] [--show] [FILE...]
+Usage: aha-limelight [--control PORT] [--sample] [--show] [FILE...]
 
+  --control PORT           enable authenticated local control for this Stable start
   --sample                 open the sample presentation
   --show                   start the slide show
   --help, -h               print this help and exit
@@ -121,11 +155,12 @@ A PowerPoint Show (.ppsx) given last starts its slide show.
 enum Startup {
     Help,
     Version,
-    Run { files: Vec<String>, sample: bool, show: bool },
+    Run { control: Option<u16>, files: Vec<String>, sample: bool, show: bool },
 }
 
 /// `--help` and `--version` leave before the window and the log file.
-fn startup(_nightly: bool, args: impl IntoIterator<Item = String>) -> Result<Startup, String> {
+fn startup(nightly: bool, args: impl IntoIterator<Item = String>) -> Result<Startup, String> {
+    let mut control = None;
     let mut files = Vec::new();
     let mut sample = false;
     let mut show = false;
@@ -137,7 +172,12 @@ fn startup(_nightly: bool, args: impl IntoIterator<Item = String>) -> Result<Sta
                 files.extend(args.by_ref());
                 break;
             }
-            "--control" | "--control-token" | "--control-token-file" => return Err("Remote control is unavailable in this edition.".into()),
+            option if option == "--control" || option.starts_with("--control=") => {
+                if nightly { return Err("Aha Limelight Nightly does not start a control server.".into()); }
+                let port = option.split_once('=').map(|(_, p)| p.to_owned()).or_else(|| args.next()).ok_or("--control needs a port number")?;
+                control = Some(control_port(&port).map_err(|_| "--control needs a port number from 0 to 65535")?);
+            }
+            "--control-token" | "--control-token-file" => return Err("Use the per-launch token in Aha Limelight's profile.".into()),
             "--sample" => sample = true,
             "--show" => show = true,
             "--version" | "-V" => return Ok(Startup::Version),
@@ -147,7 +187,7 @@ fn startup(_nightly: bool, args: impl IntoIterator<Item = String>) -> Result<Sta
             _ => files.push(a),
         }
     }
-    Ok(Startup::Run { files, sample, show })
+    Ok(Startup::Run { control, files, sample, show })
 }
 
 fn app_icon() -> Option<egui::IconData> {
@@ -279,7 +319,7 @@ fn main() -> eframe::Result {
         eprintln!("error: {error}\nFor more information, try '--help'.");
         std::process::exit(USAGE_EXIT_CODE);
     });
-    let (files, sample, show) = match launch {
+    let (control, files, sample, show) = match launch {
         Startup::Help => {
             print!("{USAGE}");
             return Ok(());
@@ -288,7 +328,7 @@ fn main() -> eframe::Result {
             println!("{}", studio_version_line());
             return Ok(());
         }
-        Startup::Run { files, sample, show } => (files, sample, show),
+        Startup::Run { control, files, sample, show } => (control, files, sample, show),
     };
     log::info!("DeckCraft {} ({} {})", deckcraft_ui_egui::flavor::version(), std::env::consts::OS, std::env::consts::ARCH);
 
@@ -393,7 +433,22 @@ fn main() -> eframe::Result {
             // The output device clocks media; disabling audio leaves playback silent.
             platform.audio_out =
                 std::env::var_os("DECKCRAFT_NO_AUDIO").is_none().then(|| Box::new(audio::CpalOut::default()) as Box<dyn deckcraft_media::AudioOut>);
+            let listening = control.and_then(|port| match start_control(port, ctx) {
+                Ok((rx, server, file)) => {
+                    platform.control = Some(ControlChannel::new(rx));
+                    eprintln!("Aha Limelight local control listening on {} (token in {})", server.addr, file.0.display());
+                    Some((server, file))
+                }
+                Err(error) => { log::error!("Aha Limelight local control did not start: {error}"); None }
+            });
             let mut app = SlideApp::new(ctx, platform)?;
+            if let Some((server, _)) = &listening {
+                use craft::automation::agents::AgentSwitch;
+                use deckcraft_ui_egui::agents::Agents;
+                let agent = Agents::new(None, "Aha Limelight".into(), AgentSwitch::fixed(false, false), Default::default(),
+                    Box::new(|_| Err("Launcher control is disabled in Aha Limelight.".into())));
+                app.with_agents(agent.launched_with_control(Some(server.addr.port())));
+            }
             // Finder can't make an app the default for a file type while it runs from a disk image
             // or a quarantine location (#1305). A standing notice, not a status message: opening
             // the file Finder launched us with clears the status.
@@ -430,7 +485,7 @@ fn main() -> eframe::Result {
             if show {
                 app.start_show(0, false);
             }
-            Ok(Box::new(App { app, panels }))
+            Ok(Box::new(App { app, panels, _control: listening }))
         }),
     );
     // The exit hook normally finished it already; this covers a start that never created a window.
@@ -466,7 +521,10 @@ mod tests {
     #[test]
     fn the_delimiter_ends_the_flags_and_leaves_only_files() {
         let launch = startup(true, ["--", "--control", "deck.pptx"].map(str::to_string)).unwrap();
-        assert!(startup(false, ["--control", "1234"].map(str::to_string)).is_err());
+        assert!(matches!(startup(false, ["--control", "1234"].map(str::to_string)), Ok(Startup::Run { control: Some(1234), .. })));
+        assert!(matches!(startup(false, ["--control=0"].map(str::to_string)), Ok(Startup::Run { control: Some(0), .. })));
+        assert!(startup(true, ["--control", "1234"].map(str::to_string)).is_err());
+        assert!(startup(false, ["--control", "--sample"].map(str::to_string)).is_err());
         if let Startup::Run { files, .. } = launch {
             assert_eq!(files, ["--control".to_string(), "deck.pptx".to_string()]);
         }
@@ -487,7 +545,7 @@ mod tests {
         let counted = runs.clone();
         let install = InstallSpec::new(ShellInfo::default(), Arc::new(craft::window::system::SystemWindows));
         let (platform, panels) = desktop_platform(install, Location::Memory, Wake::none(), Some(Box::new(move || counted.set(counted.get() + 1))));
-        let mut app = App { app: SlideApp::new(&ctx, platform).unwrap(), panels };
+        let mut app = App { app: SlideApp::new(&ctx, platform).unwrap(), panels, _control: None };
         assert_eq!(runs.get(), 0);
         app.app.leave();
         assert_eq!(runs.get(), 1);

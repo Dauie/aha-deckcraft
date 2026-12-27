@@ -7,6 +7,12 @@ pub struct Subcommand {
 
 pub const SUBCOMMANDS: &[Subcommand] = &[
     Subcommand {
+        name: "mcp",
+        usage: "mcp [--headless | --connect PORT] [--automation-read-root DIR] [--automation-write-root DIR]",
+        summary: "serve MCP on stdio, headless by default or connected to an explicit local port",
+        details: "Start the Stable app with --control PORT before using --connect. The token comes from the Aha profile.\nAHA_LIMELIGHT_CONFIG_DIR overrides the headless profile; an empty value selects no profile.\nAutomation roots apply only to headless sessions. No launcher consent is read.",
+    },
+    Subcommand {
         name: "info",
         usage: "info FILE",
         summary: "print a presentation's slides, layouts and theme as JSON",

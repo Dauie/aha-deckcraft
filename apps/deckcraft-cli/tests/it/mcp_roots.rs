@@ -1,11 +1,9 @@
-//! This edition has no agent server and no control of a running app. Run as the real binary: each way to
-//! start one fails before it answers, reads or writes anything.
+//! The standalone CLI serves headless MCP, without launcher consent or inherited control.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const NO_AGENTS: &str = "Remote and agent commands are unavailable in this Aha edition.";
 const NO_OPTIONS: &str = "Launcher, control and profile options are not supported in this edition.";
 
 fn tmpdir(tag: &str) -> PathBuf {
@@ -43,43 +41,31 @@ fn refused(dir: &Path, args: &[&str], code: i32, why: &str) {
 }
 
 #[test]
-fn mcp_and_app_are_refused() {
-    let dir = tmpdir("no-agents");
-    for args in [
-        &["mcp"][..],
-        &["mcp", "--headless"],
-        &["mcp", "--sample"],
-        &["mcp", "--help"],
-        &["app"],
-        &["app", "slide.new"],
-        &["app", "--port", "7979", "slide.new"],
-        &["app", "--method", "ui.screenshot"],
-    ] {
-        refused(&dir, args, 1, NO_AGENTS);
-    }
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// The folders for agents would confine a server that is not there, so they are refused in both spellings
-/// and are not looked at.
-#[test]
-fn the_folders_for_agents_are_refused() {
-    let dir = tmpdir("no-agent-folders");
-    for flag in ["--automation-read-root", "--automation-write-root"] {
-        refused(&dir, &["mcp", flag, "."], 2, NO_OPTIONS);
-        refused(&dir, &["mcp", &format!("{flag}=missing")], 2, NO_OPTIONS);
-        refused(&dir, &["mcp", flag], 2, NO_OPTIONS);
-    }
+fn mcp_works_headless_without_an_upstream_profile() {
+    let dir = tmpdir("mcp-headless");
+    let mut child = Command::new(crate::deckcraft_cli()).current_dir(&dir)
+        .args(["mcp", "--headless"]).env("AHA_LIMELIGHT_CONFIG_DIR", "").env("DECKCRAFT_CONFIG_DIR", "missing")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    writeln!(input, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#).unwrap();
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(answer["id"], 1);
+    assert!(answer["result"].is_object());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    refused(&dir, &["app", "slide.new"], 1, "Use an explicit mcp --connect");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn the_control_of_a_running_app_is_refused() {
     let dir = tmpdir("no-control");
+    refused(&dir, &["mcp", "--connect=example.invalid:7979"], 1, "loopback address");
+    refused(&dir, &["mcp", "--connect", "7979", "--automation-read-root", "."], 1, "cannot be combined");
     for args in [
-        &["mcp", "--connect", "7979"][..],
-        &["mcp", "--connect=127.0.0.1:1"],
-        &["mcp", "--when-closed", "launch"],
+        &["mcp", "--when-closed", "launch"][..],
         &["mcp", "--when-closed=error", "--sample"],
         &["app", "--control-token", "x", "slide.new"],
         &["app", "--control-token-file=token", "slide.new"],

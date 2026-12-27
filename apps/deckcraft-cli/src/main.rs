@@ -3,6 +3,13 @@
 #![forbid(unsafe_code)]
 
 mod help;
+#[cfg(not(target_arch = "wasm32"))]
+mod automation_args;
+#[cfg(not(target_arch = "wasm32"))]
+mod mcp;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../../deckcraft/src/studio_profile/publication.rs"]
+mod publication;
 
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,7 +52,8 @@ fn print_cli_version() -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    if studio_inherited() || std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| studio_reserved(&a)) {
+    let explicit_mcp = std::env::args_os().nth(1).is_some_and(|a| a == "mcp");
+    if studio_inherited(explicit_mcp) || std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| studio_reserved(&a, explicit_mcp)) {
         eprintln!("Launcher, control and profile options are not supported in this edition.");
         return ExitCode::from(2);
     }
@@ -64,8 +72,8 @@ fn main() -> ExitCode {
         eprintln!("This command does not accept desktop launcher options.");
         return ExitCode::from(2);
     }
-    if args.first().is_some_and(|cmd| matches!(cmd.as_str(), "mcp" | "app")) {
-        return report(mcp(&args[1..]));
+    if args.first().is_some_and(|cmd| cmd == "app") {
+        return report(Err("Use an explicit mcp --connect endpoint for local control.".into()));
     }
     let rest = args.get(1..).unwrap_or(&[]);
     let asks_help = rest.iter().any(|a| a == "--help" || a == "-h");
@@ -98,6 +106,7 @@ fn main() -> ExitCode {
         Some("render-transition") => report(render_transition(rest)),
         Some("convert") => report(convert(rest)),
         Some("run") => report(run(rest)),
+        Some("mcp") => report(mcp(rest)),
         Some("commands") => {
             let f = rest.first().map(|x| x.to_lowercase());
             for c in deckcraft_engine::command_specs()
@@ -685,8 +694,11 @@ fn remark(args: &str) -> &str {
     after.strip_prefix('(').and_then(|n| n.strip_suffix(')')).unwrap_or(after)
 }
 
-fn mcp(_args: &[String]) -> Result<(), String> {
-    Err("Remote and agent commands are unavailable in this Aha edition.".into())
+fn mcp(args: &[String]) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    { mcp::serve(args) }
+    #[cfg(target_arch = "wasm32")]
+    { let _ = args; Err("MCP requires the native Aha Limelight CLI.".into()) }
 }
 
 #[cfg(test)]
@@ -729,7 +741,7 @@ mod tests {
         assert!(convert(&args(&["-h"])).is_ok());
         assert!(run(&args(&["--help"])).is_ok());
         assert!(describe(Some("--help")).is_ok());
-        assert!(mcp(&args(&["--headless"])).is_err());
+        assert!(mcp(&args(&["--headless", "--connect", "9001"])).is_err());
         assert!(mcp(&args(&["--when-closed", "launch"])).is_err());
     }
 
@@ -831,24 +843,29 @@ mod frame_path_tests {
     }
 }
 
-fn studio_reserved(arg: &std::ffi::OsStr) -> bool {
+fn studio_reserved(arg: &std::ffi::OsStr, explicit_mcp: bool) -> bool {
     let text = arg.to_string_lossy();
     let key = text.split('=').next().unwrap_or_default();
-    matches!(key, "--launch-profile" | "--profile-root" | "--control" | "--connect" | "--bridge" | "--when-closed")
-        || key.starts_with("--control-") || key.starts_with("--automation-")
+    matches!(key, "--launch-profile" | "--profile-root" | "--control" | "--bridge" | "--when-closed")
+        || key.starts_with("--control-") || (!explicit_mcp && (key == "--connect" || key.starts_with("--automation-")))
 }
 
 #[test]
 fn studio_rejects_implicit_control_and_launcher_options() {
     for flag in ["--control=9111", "--connect", "--launch-profile", "--profile-root=x", "--control-token-file=x", "--automation-read-root"] {
-        assert!(studio_reserved(std::ffi::OsStr::new(flag)));
+        assert!(studio_reserved(std::ffi::OsStr::new(flag), false));
     }
-    assert!(!studio_reserved(std::ffi::OsStr::new("--version")));
+    assert!(!studio_reserved(std::ffi::OsStr::new("--version"), false));
+    assert!(!studio_reserved(std::ffi::OsStr::new("--connect"), true));
+    assert!(studio_reserved(std::ffi::OsStr::new("--control-token-file=x"), true));
 }
 
-fn studio_inherited() -> bool {
+fn studio_inherited(explicit_mcp: bool) -> bool {
     ["DECKCRAFT", "AHA_LIMELIGHT", "AHA_LIMELIGHT_NIGHTLY"].iter().any(|prefix| {
         ["CONTROL_PORT", "CONTROL_TOKEN", "CONTROL_TOKEN_FILE", "PROFILE_DIR", "PROFILE_ROOT", "CONFIG_DIR",
-         "AUTOMATION_READ_ROOT", "AUTOMATION_WRITE_ROOT"].iter().any(|suffix| std::env::var_os(format!("{prefix}_{suffix}")).is_some())
+         "AUTOMATION_READ_ROOT", "AUTOMATION_WRITE_ROOT"].iter().any(|suffix| {
+            !(explicit_mcp && *suffix == "CONFIG_DIR" && matches!(*prefix, "DECKCRAFT" | "AHA_LIMELIGHT"))
+                && std::env::var_os(format!("{prefix}_{suffix}")).is_some()
+         })
     })
 }

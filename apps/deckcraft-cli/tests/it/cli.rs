@@ -187,9 +187,8 @@ fn help_lists_every_subcommand_with_a_run_example() {
         for sub in SUBCOMMANDS {
             assert!(out.contains(&format!("\n  {sub} ")), "{flag} lacks {sub}: {out}");
         }
-        for gone in ["app", "mcp"] {
-            assert!(!out.contains(&format!("\n  {gone} ")), "{flag} offers {gone}: {out}");
-        }
+        assert!(out.contains("\n  mcp "), "{flag} lacks mcp: {out}");
+        assert!(!out.contains("\n  app "), "{flag} offers app: {out}");
         assert!(out.contains("aha-limelight-cli run --cmd 'slide.new={\"title\":\"Q3 results\"}' --save q3.deckcraft"), "{out}");
     }
 }
