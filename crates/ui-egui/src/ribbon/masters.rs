@@ -71,7 +71,11 @@ pub(crate) fn slide_master(app: &mut SlideApp, row: &mut RibbonRow<'_>) {
             .show(ui);
         Menu::new(tl!("Themes")).opened_by(&opener.response, Trigger::Click).show(ui, |ui, cx| {
             for theme in deckcraft_model::theme::builtin_themes() {
-                if MenuItem::command(CommandRef::with_params("design.theme", json!({"name": theme.name}))).label(crate::theme::design_label(&theme.name)).show(ui).ran {
+                if MenuItem::command(CommandRef::with_params("design.theme", json!({"name": theme.name})))
+                    .label(crate::theme::design_label(&theme.name).to_owned())
+                    .show(ui)
+                    .ran
+                {
                     cx.request_close();
                 }
             }
