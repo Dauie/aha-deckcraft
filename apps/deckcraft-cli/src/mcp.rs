@@ -62,6 +62,12 @@ pub(super) fn serve(args: &[String]) -> Result<(), String> {
         if sample { deckcraft_engine::sample::open_sample(&mut session.session).map_err(|e| e.to_string())?; }
         if let Some(roots) = roots {
             file_access::confine_process(roots.clone());
+            let show = |paths: Vec<String>| if paths.is_empty() { "none".to_string() } else { paths.join(", ") };
+            eprintln!(
+                "{CLI_COMMAND}: files confined: read roots {}, write roots {}",
+                show(roots.read_roots().map(|p| p.display().to_string()).collect()),
+                show(roots.write_roots().map(|p| p.display().to_string()).collect())
+            );
             session = session.with_automation_roots(Some(roots));
         }
         Box::new(session)

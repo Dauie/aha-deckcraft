@@ -1,10 +1,20 @@
-//! The standalone CLI serves headless MCP, without launcher consent or inherited control.
+//! `aha-limelight-cli mcp` with the automation root flags, run as the real binary.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
 
-const NO_OPTIONS: &str = "Launcher, control and profile options are not supported in this edition.";
+use serde_json::Value;
+
+fn bin() -> Command {
+    let mut bin = Command::new(crate::deckcraft_cli());
+    bin.env("AHA_LIMELIGHT_CONFIG_DIR", "").env("DECKCRAFT_CONFIG_DIR", "not-an-aha-profile");
+    bin
+}
+
+fn run(args: &[&str]) -> Output {
+    bin().args(args).output().unwrap()
+}
 
 fn tmpdir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("dc-cli-{tag}-{}", std::process::id()));
@@ -13,75 +23,163 @@ fn tmpdir(tag: &str) -> PathBuf {
     dir
 }
 
-/// Runs `args` in `dir` with an agent's first two messages waiting on stdin, the second of which saves a
-/// presentation to `dir`. The process fails with `code` and `why`, answers nothing and writes nothing.
-fn refused(dir: &Path, args: &[&str], code: i32, why: &str) {
-    let mut child = Command::new(crate::deckcraft_cli())
-        .current_dir(dir)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+/// Send `calls` (tool name, arguments) to `aha-limelight-cli mcp <args>`; returns whether it exited
+/// cleanly, its stderr, and the stdout lines after `initialize`, one per call.
+fn mcp_session(args: &[&str], calls: &[(&str, Value)]) -> (bool, String, Vec<Value>) {
+    let mut child = bin().arg("mcp").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     {
         let stdin = child.stdin.as_mut().unwrap();
-        let save = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": "save_presentation", "arguments": {"path": dir.join("saved.deckcraft")}}});
-        // The process may be gone already: it does not wait for a message.
-        let _ = writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#);
-        let _ = writeln!(stdin, "{save}");
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#).unwrap();
+        for (i, (name, arguments)) in calls.iter().enumerate() {
+            let call = serde_json::json!({"jsonrpc": "2.0", "id": i + 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+            writeln!(stdin, "{call}").unwrap();
+        }
     }
     let out = child.wait_with_output().unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(code), "{args:?}: {err}");
-    assert!(err.contains(why), "{args:?}: {err}");
-    assert!(out.stdout.is_empty(), "{args:?} answered: {}", String::from_utf8_lossy(&out.stdout));
-    assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0, "{args:?} wrote a file");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let replies = stdout.lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+    (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned(), replies)
+}
+
+fn text(reply: &Value) -> &str {
+    reply["result"]["content"][0]["text"].as_str().unwrap()
 }
 
 #[test]
-fn mcp_works_headless_without_an_upstream_profile() {
-    let dir = tmpdir("mcp-headless");
-    let mut child = Command::new(crate::deckcraft_cli()).current_dir(&dir)
-        .args(["mcp", "--headless"]).env("AHA_LIMELIGHT_CONFIG_DIR", "").env("DECKCRAFT_CONFIG_DIR", "missing")
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let mut input = child.stdin.take().unwrap();
-    writeln!(input, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#).unwrap();
-    drop(input);
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(answer["id"], 1);
-    assert!(answer["result"].is_object());
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-    refused(&dir, &["app", "slide.new"], 1, "Use an explicit mcp --connect");
-    std::fs::remove_dir_all(dir).unwrap();
+fn mcp_automation_roots_confine_the_server() {
+    let base = tmpdir("roots");
+    let (work, elsewhere) = (base.join("work"), base.join("elsewhere"));
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(work.join("in.txt"), "Inside text").unwrap();
+    std::fs::write(elsewhere.join("secret.txt"), "TOP SECRET").unwrap();
+    let work_s = work.to_str().unwrap();
+    let secret = elsewhere.join("secret.txt").to_str().unwrap().to_string();
+
+    // Both spellings of the flags; inside works, outside is refused with a readable message.
+    let read_flag = format!("--automation-read-root={work_s}");
+    let calls = [
+        ("open_presentation", serde_json::json!({"path": work.join("in.txt").to_str().unwrap()})),
+        ("open_presentation", serde_json::json!({"path": secret})),
+        ("save_presentation", serde_json::json!({"path": work.join("saved.deckcraft").to_str().unwrap()})),
+        ("save_presentation", serde_json::json!({"path": elsewhere.join("saved.deckcraft").to_str().unwrap()})),
+    ];
+    let (success, stderr, replies) = mcp_session(&[&read_flag, "--automation-write-root", work_s], &calls);
+    assert!(success, "{stderr}");
+    assert!(stderr.contains("files confined"), "{stderr}");
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    assert_eq!(replies[1]["result"]["isError"], true);
+    assert!(text(&replies[1]).contains("outside the read root"), "{}", text(&replies[1]));
+    assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
+    assert!(work.join("saved.deckcraft").exists());
+    assert_eq!(replies[3]["result"]["isError"], true);
+    assert!(text(&replies[3]).contains("outside the write root"), "{}", text(&replies[3]));
+    assert!(!elsewhere.join("saved.deckcraft").exists());
+
+    // A root left out grants none of its access.
+    let save = [("new_presentation", serde_json::json!({})), calls[2].clone()];
+    let (_, _, replies) = mcp_session(&[&read_flag], &save);
+    assert_eq!(replies[1]["result"]["isError"], true);
+    assert!(text(&replies[1]).contains("write authority is absent"), "{}", text(&replies[1]));
+
+    // No flags: nothing is confined.
+    let (success, _, replies) = mcp_session(&[], &calls[1..2]);
+    assert!(success);
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    let _ = std::fs::remove_dir_all(base);
 }
 
 #[test]
-fn the_control_of_a_running_app_is_refused() {
-    let dir = tmpdir("no-control");
-    refused(&dir, &["mcp", "--connect=example.invalid:7979"], 1, "loopback address");
-    refused(&dir, &["mcp", "--connect", "7979", "--automation-read-root", "."], 1, "cannot be combined");
-    for args in [
-        &["mcp", "--when-closed", "launch"][..],
-        &["mcp", "--when-closed=error", "--sample"],
-        &["app", "--control-token", "x", "slide.new"],
-        &["app", "--control-token-file=token", "slide.new"],
-    ] {
-        refused(&dir, args, 2, NO_OPTIONS);
+fn mcp_accepts_multiple_read_and_write_roots() {
+    let base = tmpdir("multiple-roots");
+    let read1 = base.join("read1");
+    let read2 = base.join("read2");
+    let write1 = base.join("write1");
+    let write2 = base.join("write2");
+    for dir in [&read1, &read2, &write1, &write2] {
+        std::fs::create_dir_all(dir).unwrap();
     }
-    std::fs::remove_dir_all(dir).unwrap();
+    let (input1, input2) = (read1.join("one.txt"), read2.join("two.txt"));
+    std::fs::write(&input1, "one").unwrap();
+    std::fs::write(&input2, "two").unwrap();
+    let (output1, output2) = (write1.join("one.deckcraft"), write2.join("two.deckcraft"));
+    let args = [
+        "--automation-read-root".to_owned(),
+        read1.to_string_lossy().into_owned(),
+        format!("--automation-read-root={}", read2.display()),
+        "--automation-write-root".to_owned(),
+        write1.to_string_lossy().into_owned(),
+        format!("--automation-write-root={}", write2.display()),
+    ];
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let calls = [
+        ("open_presentation", serde_json::json!({"path": input1})),
+        ("open_presentation", serde_json::json!({"path": input2})),
+        ("save_presentation", serde_json::json!({"path": output1})),
+        ("save_presentation", serde_json::json!({"path": output2})),
+    ];
+    let (success, stderr, replies) = mcp_session(&args, &calls);
+    assert!(success, "{stderr}");
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    assert!(output1.exists());
+    assert!(output2.exists());
+    let _ = std::fs::remove_dir_all(base);
 }
 
-/// Settings of a launcher or a control channel in the environment are refused, whatever the command.
 #[test]
-fn inherited_control_settings_are_refused() {
+fn mcp_automation_root_flags_are_checked_up_front() {
+    let base = tmpdir("roots-args");
+    let dir = base.to_str().unwrap();
+    let missing = base.join("missing");
+    let fails = |args: &[&str], needle: &str| {
+        let mut full = vec!["mcp"];
+        full.extend_from_slice(args);
+        let o = run(&full);
+        assert!(!o.status.success(), "{args:?}");
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(err.contains(needle), "{args:?}: {err}");
+    };
+    // The flags confine the in-process server, so they cannot be combined with --connect.
+    fails(&["--connect", "7979", "--automation-read-root", dir], "--connect");
+    fails(&["--automation-write-root", dir, "--connect", "7979"], "--connect");
+    for flag in ["--automation-read-root", "--automation-write-root"] {
+        let mut full = vec!["mcp", flag, dir, flag];
+        full.push(dir);
+        let out = run(&full);
+        assert!(out.status.success(), "{flag}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    fails(&["--automation-read-root"], "needs a folder");
+    fails(&["--automation-write-root", "--sample"], "needs a folder");
+    fails(&["--automation-read-root", missing.to_str().unwrap()], "cannot open the automation read root");
+    fails(&["--automation-write-root="], "needs a non-empty folder");
+    // A file is not a folder.
+    std::fs::write(base.join("f.txt"), "x").unwrap();
+    fails(&["--automation-write-root", base.join("f.txt").to_str().unwrap()], "cannot open the automation write root");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// No launcher-driven windows, inherited settings or non-loopback endpoints.
+#[test]
+fn mcp_refuses_implicit_control_or_an_incompatible_connection() {
+    let fails = |args: &[&str], why: &str| {
+        let mut full = vec!["mcp"];
+        full.extend_from_slice(args);
+        let out = run(&full);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success() && err.contains(why), "{args:?}: {err}");
+        err
+    };
+    fails(&["--when-closed", "launch"], "Launcher, control and profile options");
+    fails(&["--when-closed=error", "--sample"], "Launcher, control and profile options");
+    fails(&["--headless", "--connect", "7979"], "--connect cannot be combined");
+    fails(&["--connect", "example.invalid:7979"], "loopback address");
+    let app = run(&["app", "slide.new"]);
+    assert!(!app.status.success() && app.stdout.is_empty());
     for name in ["DECKCRAFT_CONTROL_PORT", "DECKCRAFT_AUTOMATION_READ_ROOT", "AHA_LIMELIGHT_PROFILE_ROOT"] {
-        let out = Command::new(crate::deckcraft_cli()).env(name, "7979").arg("--version").output().unwrap();
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(2), "{name}: {err}");
-        assert!(err.contains(NO_OPTIONS) && out.stdout.is_empty(), "{name}: {err}");
+        let out = bin().env(name, "7979").args(["mcp", "--headless"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{name}: {out:?}");
+        assert!(out.stdout.is_empty());
     }
 }
