@@ -47,6 +47,10 @@ pub(crate) enum FileOperation {
     Save(SaveTransfer),
 }
 
+/// Starts the purpose of a document's own save in the browser; the document's id follows. The page keeps the file chosen
+/// for that purpose, so exported copies, and other documents of the same name, never go into it.
+pub const DOCUMENT_PURPOSE: &str = "document:";
+
 /// Serialized files and the completion shared by every copy in an export.
 #[derive(Clone)]
 pub(crate) struct SaveTransfer {
@@ -984,7 +988,11 @@ impl SlideApp {
         let mut tickets = Vec::new();
         if browser {
             for (name, bytes) in files {
-                let ticket = self.host.files().save(request(&name), bytes);
+                let mut request = request(&name);
+                if source.document_snapshot().is_some() {
+                    request.purpose = format!("{DOCUMENT_PURPOSE}{uid}");
+                }
+                let ticket = self.host.files().save(request, bytes);
                 self.pending_files.push(PendingFile {
                     ticket,
                     target,

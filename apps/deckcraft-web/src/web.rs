@@ -76,9 +76,14 @@ pub fn start() {
                     }
                     let wake = cc.egui_ctx.clone();
                     let files = BrowserFiles::new(move || wake.request_repaint());
-                    let files = if app_bridge.is_some() { files.page_saves(craft::web_host::files::page_save) } else { files };
+                    let files: Arc<dyn craft::host::Files> = if app_bridge.is_some() {
+                        Arc::new(files.page_saves(craft::web_host::files::page_save))
+                    } else {
+                        let wake = cc.egui_ctx.clone();
+                        Arc::new(crate::kept_files::KeptFiles::new(Arc::new(files), move || wake.request_repaint()))
+                    };
                     let host = Host::builder(AppInfo { id: env!("AHA_STUDIO_ID"), name: "Aha Limelight", version: env!("CARGO_PKG_VERSION") })
-                        .files(Arc::new(files))
+                        .files(files)
                         .i18n(deckcraft_ui_egui::i18n::host_i18n())
                         .build();
                     let wake = cc.egui_ctx.clone();

@@ -23,9 +23,13 @@ mod api;
 #[cfg(target_arch = "wasm32")]
 mod host;
 #[cfg(target_arch = "wasm32")]
+mod kept_files;
+#[cfg(target_arch = "wasm32")]
 mod presenter;
 #[cfg(any(target_arch = "wasm32", test))]
 mod query_flag;
+#[cfg(target_arch = "wasm32")]
+mod save_dialog;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

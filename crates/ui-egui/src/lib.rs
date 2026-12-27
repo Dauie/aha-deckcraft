@@ -62,6 +62,7 @@ use serde_json::{Value, json};
 
 #[cfg(test)]
 use app::web_image_files;
+pub use app::files::DOCUMENT_PURPOSE;
 pub use app::{AppError, key_name};
 use canvas::preview;
 pub use canvas::squiggles;
@@ -291,6 +292,8 @@ mod eyedropper_tests;
 mod fast_typing_tests;
 #[cfg(test)]
 mod field_frame_tests;
+#[cfg(test)]
+mod same_file_tests;
 #[cfg(test)]
 mod gpu_lock;
 #[cfg(test)]
