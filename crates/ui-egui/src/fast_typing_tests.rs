@@ -83,3 +83,33 @@ fn lines_typed_at_once_keep_every_letter() {
     give(&mut h, &[letters("one"), enter(), letters("two"), enter(), letters("three")], true);
     assert_eq!(title(&h), "one\ntwo\nthree");
 }
+
+#[test]
+fn end_return_and_tab_reach_the_title_and_canvas_without_idle_frames() {
+    let mut h = typing_in_the_title();
+    give(&mut h, &[letters("abcdef")], false);
+    let id = h.state().session.active().unwrap().selection.text.as_ref().unwrap().shape.0;
+    h.state_mut().run("text.edit", json!({"id": id, "at": [0, 1]})).unwrap();
+    h.run_steps(3);
+    let st = h.state().session.active().unwrap();
+    let selection = st.selection.text.as_ref().unwrap();
+    let (top, bottom) = deckcraft_engine::cmd::text::caret_line(st, selection).expect("title caret");
+    let at = h.state().canvas_view.to_screen(deckcraft_geom::Point::new(top.x, (top.y + bottom.y) / 2.0));
+    let mut events = vec![Event::PointerMoved(at)];
+    events.extend([true, false].map(|pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }));
+    events.extend(stroke(Key::End, Modifiers::NONE));
+    h.input_mut().events.extend(events);
+    h.run_steps(1);
+    assert_eq!(h.state().session.active().unwrap().selection.text.as_ref().unwrap().caret, (0, 6));
+
+    h.input_mut().events.extend(stroke(Key::Enter, Modifiers::NONE));
+    h.run_steps(1);
+    assert_eq!(title(&h), "abcdef\n", "one Return adds one paragraph immediately");
+    h.input_mut().events.extend(stroke(Key::Escape, Modifiers::NONE));
+    h.run_steps(1);
+    assert!(!on_slide(&h));
+    let before = h.state().session.active().unwrap().selection.shapes.clone();
+    h.input_mut().events.extend(stroke(Key::Tab, Modifiers::NONE));
+    h.run_steps(1);
+    assert_ne!(h.state().session.active().unwrap().selection.shapes, before, "standalone Tab moves the slide selection immediately");
+}
