@@ -76,11 +76,12 @@ pub fn start() {
                     }
                     let wake = cc.egui_ctx.clone();
                     let files = BrowserFiles::new(move || wake.request_repaint());
-                    let files: Arc<dyn craft::host::Files> = if app_bridge.is_some() {
-                        Arc::new(files.page_saves(craft::web_host::files::page_save))
+                    let (files, kept): (Arc<dyn craft::host::Files>, _) = if app_bridge.is_some() {
+                        (Arc::new(files.page_saves(craft::web_host::files::page_save)), None)
                     } else {
                         let wake = cc.egui_ctx.clone();
-                        Arc::new(crate::kept_files::KeptFiles::new(Arc::new(files), move || wake.request_repaint()))
+                        let kept = Arc::new(crate::kept_files::KeptFiles::new(Arc::new(files), move || wake.request_repaint()));
+                        (kept.clone(), Some(kept))
                     };
                     let host = Host::builder(AppInfo { id: env!("AHA_STUDIO_ID"), name: "Aha Limelight", version: env!("CARGO_PKG_VERSION") })
                         .files(files)
@@ -108,6 +109,9 @@ pub fn start() {
                     } else {
                         crate::presenter::opener(&cc.egui_ctx)
                     };
+                    if let Some(kept) = kept {
+                        app.services.take_browser_saves = Some(Box::new(move || kept.take_completed()));
+                    }
                     if hide_about_community_link {
                         app.hide_about_community_link();
                     }
@@ -200,6 +204,16 @@ struct WebShell {
     drops: IntakeSender,
 }
 
+impl WebShell {
+    fn report_dirty(&self) {
+        if let Some(bridge) = &self.bridge {
+            bridge.report_dirty(&self.app);
+        } else {
+            craft::quit::web::hold_leave(self.app.blocks_browser_leave());
+        }
+    }
+}
+
 impl eframe::App for WebShell {
     /// Delegate one eframe logic pass to the wrapped application, opening the files the parent
     /// page sent first and telling it about unsaved changes after.
@@ -208,12 +222,7 @@ impl eframe::App for WebShell {
             bridge.open_files(&mut self.app);
         }
         self.app.logic(ctx);
-        if let Some(bridge) = &self.bridge {
-            bridge.report_dirty(&self.app);
-        } else {
-            // Closing or reloading the tab asks first while a presentation is unsaved.
-            craft::quit::web::hold_leave(self.app.session.documents().iter().any(|d| d.is_dirty()));
-        }
+        self.report_dirty();
         if self.app.show.is_none()
             && let Some(host) = self.app.services.presenter.as_mut()
         {
@@ -249,6 +258,8 @@ impl eframe::App for WebShell {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
+        // A ribbon action can start a write after logic, before the browser handles a close.
+        self.report_dirty();
         crate::aha_handoff::after_editor(ui);
     }
 }

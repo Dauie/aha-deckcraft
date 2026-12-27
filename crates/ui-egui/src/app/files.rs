@@ -47,6 +47,13 @@ pub(crate) enum FileOperation {
     Save(SaveTransfer),
 }
 
+fn pending_document(pending: &PendingFile) -> Option<u64> {
+    match &pending.operation {
+        FileOperation::Save(save) if save.source.document_snapshot().is_some() => Some(save.batch.borrow().uid),
+        _ => None,
+    }
+}
+
 /// Starts the purpose of a document's own save in the browser; the document's id follows. The page keeps the file chosen
 /// for that purpose, so exported copies, and other documents of the same name, never go into it.
 pub const DOCUMENT_PURPOSE: &str = "document:";
@@ -233,6 +240,7 @@ impl SlideApp {
     pub fn close_presentation(&mut self) {
         match self.session.active() {
             None => {}
+            Some(d) if self.browser_save_pending() => self.defer_document_close(d.uid),
             Some(d) if d.is_dirty() => self.start_closing(craft::quit::CloseScope::Close, vec![d.uid]),
             Some(_) => {
                 let _ = self.run("file.close", json!({}));
@@ -840,15 +848,20 @@ pub(crate) fn web_image_files(
 }
 
 impl SlideApp {
-    /// Takes only answered tickets; a second pass cannot replay an answer consumed by the first.
+    /// Consume retained writes in physical completion order, then handle all other file operations.
     pub(crate) fn take_file_answers(&mut self) {
+        if let Some(take) = &mut self.services.take_browser_saves {
+            for outcome in take() {
+                self.take_file_answer(outcome.ticket, outcome.displaced);
+            }
+        }
         let tickets: Vec<PickId> = self.pending_files.iter().map(|p| p.ticket).collect();
         for ticket in tickets {
-            self.take_file_answer(ticket);
+            self.take_file_answer(ticket, None);
         }
     }
 
-    fn take_file_answer(&mut self, ticket: PickId) {
+    fn take_file_answer(&mut self, ticket: PickId, displaced: Option<u64>) {
         let Some(answer) = self.host.files().take_answer(ticket) else {
             return;
         };
@@ -857,6 +870,11 @@ impl SlideApp {
         };
         let pending = self.pending_files.remove(at);
         if let FileOperation::Save(transfer) = pending.operation {
+            if let Some(uid) = displaced
+                && matches!(&answer, Picked::Saved { .. })
+            {
+                self.session.mark_file_replaced(uid);
+            }
             self.finish_save(transfer, answer);
             return;
         }
@@ -950,9 +968,17 @@ impl SlideApp {
     }
 
     pub(crate) fn document_save_pending(&self, uid: u64) -> bool {
-        self.pending_files
-            .iter()
-            .any(|p| matches!(&p.operation, FileOperation::Save(s) if s.source.document_snapshot().is_some() && s.batch.borrow().uid == uid))
+        self.pending_files.iter().any(|p| pending_document(p) == Some(uid))
+    }
+
+    /// A browser write may displace any retained file, even a different clean presentation's.
+    pub fn browser_save_pending(&self) -> bool {
+        self.host.files().browser_saves() && self.pending_files.iter().any(|p| pending_document(p).is_some())
+    }
+
+    /// Holds browser or host navigation while a save is pending or a presentation is unsaved.
+    pub fn blocks_browser_leave(&self) -> bool {
+        self.browser_save_pending() || self.session.documents().iter().any(|d| d.is_dirty())
     }
 
     fn file_failure(&mut self, reason: String) -> SaveOutcome {
@@ -1031,7 +1057,7 @@ impl SlideApp {
         }
         // Ownership is registered before taking even an immediately available answer.
         for ticket in tickets {
-            self.take_file_answer(ticket);
+            self.take_file_answer(ticket, None);
         }
         let mut batch = batch.borrow_mut();
         if batch.remaining == 0 {

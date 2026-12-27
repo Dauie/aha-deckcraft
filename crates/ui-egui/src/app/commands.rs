@@ -29,6 +29,8 @@ impl SlideApp {
         let before = self.session.active().map(current);
         let r = if is_ui_command(id) {
             self.run_ui(id, &params)
+        } else if id == "file.close" && self.browser_save_pending() {
+            Err(tl!("A save is still in progress.").into())
         } else if id == "file.save" && self.host.files().saves_to_page() && params.get("path").is_none() {
             match self.session.active() {
                 Some(d) => {

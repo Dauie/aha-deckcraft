@@ -1039,6 +1039,7 @@ where
 pub fn mark_saved_snapshot(s: &mut Session, uid: u64, snapshot: std::sync::Arc<deckcraft_model::Presentation>, path: Option<String>) -> Result<()> {
     let st = s.docs.iter_mut().find(|d| d.uid == uid).ok_or_else(|| EngineError::Other("the presentation is closed".into()))?;
     st.saved_doc = snapshot;
+    st.saved_file_replaced = false;
     if path.is_some() {
         st.path = path;
         st.opened_format = None;

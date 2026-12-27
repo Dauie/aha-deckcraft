@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use craft::host::{FileError, Files, PendingPick, PickId, PickRequest, Picked, WriteIntent};
 use craft::platform::browser_files::BrowserFiles;
-use deckcraft_ui_egui::DOCUMENT_PURPOSE;
+use deckcraft_ui_egui::{CompletedBrowserSave, DOCUMENT_PURPOSE};
 
 use crate::save_dialog::{self, Saved};
 
@@ -22,17 +22,22 @@ struct Save {
 pub struct KeptFiles {
     inner: Arc<BrowserFiles>,
     saves: Arc<Mutex<Vec<Save>>>,
+    completed: Arc<Mutex<Vec<CompletedBrowserSave>>>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl KeptFiles {
     /// `wake` runs when a save has ended, for the pass that takes its answer.
     pub fn new(inner: Arc<BrowserFiles>, wake: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { inner, saves: Arc::default(), wake: Arc::new(wake) }
+        Self { inner, saves: Arc::default(), completed: Arc::default(), wake: Arc::new(wake) }
+    }
+
+    pub fn take_completed(&self) -> Vec<CompletedBrowserSave> {
+        std::mem::take(&mut *lock(&self.completed))
     }
 }
 
-fn lock(saves: &Mutex<Vec<Save>>) -> MutexGuard<'_, Vec<Save>> {
+fn lock<T>(saves: &Mutex<T>) -> MutexGuard<'_, T> {
     saves.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -57,7 +62,8 @@ impl Files for KeptFiles {
     }
 
     fn pending_pick(&self) -> Option<PendingPick> {
-        let open = lock(&self.saves).iter().find(|save| save.answer.is_none()).map(|save| save.request.clone());
+        // A completed write can still displace a document until the app consumes the answer.
+        let open = lock(&self.saves).first().map(|save| save.request.clone());
         open.map(|request| PendingPick { request, sheet: false }).or_else(|| self.inner.pending_pick())
     }
 
@@ -83,10 +89,14 @@ impl Files for KeptFiles {
         self.inner.forget(id);
         let (document, same_file) = (request.purpose.clone(), !request.save_as);
         lock(&self.saves).push(Save { id, request, answer: None });
-        let (inner, saves, wake) = (self.inner.clone(), self.saves.clone(), self.wake.clone());
+        let (inner, saves, completed, wake) = (self.inner.clone(), self.saves.clone(), self.completed.clone(), self.wake.clone());
         save_dialog::save(&document, &name.clone(), "Presentation", same_file, bytes, move |saved| {
+            let mut displaced = None;
             let answer = match saved {
-                Saved::File(name) => Picked::Saved { path: name.into(), file_type: None },
+                Saved::File { name, displaced: previous } => {
+                    displaced = previous.as_deref().and_then(|key| key.strip_prefix(DOCUMENT_PURPOSE)).and_then(|id| id.parse().ok());
+                    Picked::Saved { path: name.into(), file_type: None }
+                }
                 Saved::Cancelled => Picked::Cancelled,
                 Saved::Failed(error) => Picked::Failed(error),
                 Saved::NoDialog(bytes) => match inner.write(Path::new(&name), &bytes, WriteIntent::Save) {
@@ -97,6 +107,7 @@ impl Files for KeptFiles {
             // A forgotten save is no longer in the list.
             if let Some(save) = lock(&saves).iter_mut().find(|save| save.id == id) {
                 save.answer = Some(answer);
+                lock(&completed).push(CompletedBrowserSave { ticket: id, displaced });
             }
             wake();
         });
