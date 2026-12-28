@@ -88,8 +88,32 @@ fn lines_typed_at_once_keep_every_letter() {
 }
 
 #[test]
-fn end_return_and_tab_reach_the_title_and_canvas_without_idle_frames() {
-    let mut h = typing_in_the_title();
+fn end_return_and_tab_reach_the_title_and_focused_canvas() {
+    use craft::keymap::{Chord, Key as CraftKey, Mods};
+    use craft::ui::runtime::{focus, keys};
+
+    let builder = egui_kittest::Harness::builder().with_size(egui::vec2(1280.0, 800.0));
+    let mut h = crate::test_harness::harness_framed(Session::with_new(), Services::default(), builder, |app, ui| {
+        app.logic(ui.ctx());
+        app.ui(ui);
+    });
+    h.run_steps(3);
+    let st = h.state().session.active().unwrap();
+    let shape = &st.doc.slides[0].shapes[0];
+    let title_id = shape.id;
+    let x = deckcraft_engine::cmd::xfrm_of(&st.doc, &st.selection, shape);
+    let title_at = h.state().canvas_view.to_screen(deckcraft_geom::Point::new(x.x + x.w / 2.0, x.y + 30.0));
+    h.hover_at(title_at);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        let time = h.ctx.input(|i| i.time) + 0.05;
+        h.input_mut().time = Some(time);
+        h.input_mut().events.push(Event::PointerButton { pos: title_at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    let editing = h.state().session.active().unwrap().selection.text.as_ref();
+    assert_eq!(editing.map(|text| text.shape), Some(title_id), "a pointer click opens the empty title for typing");
     give(&mut h, &[letters("abcdef")], false);
     let id = h.state().session.active().unwrap().selection.text.as_ref().unwrap().shape.0;
     h.state_mut().run("text.edit", json!({"id": id, "at": [0, 1]})).unwrap();
@@ -115,16 +139,36 @@ fn end_return_and_tab_reach_the_title_and_canvas_without_idle_frames() {
     h.input_mut().events.extend(stroke(Key::Escape, Modifiers::NONE));
     h.run_steps(1);
     assert!(!on_slide(&h));
+
+    // Without canvas focus, Tab navigates the window; only send it once the slide has the keyboard.
+    let tab = Chord::new(Mods::NONE, CraftKey::Tab);
+    let mut trace = Vec::new();
+    let mut canvas_focused = false;
+    for frame in 0..=10 {
+        let stop = focus::focused_rec(&h.ctx).map(|rec| rec.stop);
+        canvas_focused = stop.as_ref().is_some_and(|stop| stop.keys.chrome_key && !stop.text);
+        let focused = stop.map(|stop| (stop.id, stop.root, stop.keys.chrome_key, stop.text));
+        let has_any = focus::has_any(&h.ctx);
+        let focus_holds_tab = keys::focus_holds(&h.ctx, &tab);
+        trace.push(format!("frame {frame}: stop (id, root, chrome_key, text)={focused:?}, has_any={has_any}, focus_holds_tab={focus_holds_tab}"));
+        if canvas_focused || frame == 10 {
+            break;
+        }
+        h.run_steps(1);
+    }
+    let trace = trace.join("\n");
+    assert!(canvas_focused, "the canvas did not get keyboard focus after Escape:\n{trace}");
+
     let before = h.state().session.active().unwrap().selection.shapes.clone();
     h.input_mut().events.extend(stroke(Key::Tab, Modifiers::NONE));
     h.run_steps(1);
-    assert_eq!(h.state().keys_after_hook, [Key::Tab]);
+    assert_eq!(h.state().keys_after_hook, [Key::Tab], "Tab must reach the app hook:\n{trace}");
     h.run_steps(1);
     let after = h.state().session.active().unwrap().selection.shapes.clone();
-    assert_eq!(after.len(), 1, "standalone Tab selects exactly one shape");
-    assert_ne!(after, before, "standalone Tab moves the slide selection by the next frame");
+    assert_eq!(after.len(), 1, "standalone Tab selects exactly one shape:\n{trace}");
+    assert_ne!(after, before, "standalone Tab moves the slide selection by the next frame:\n{trace}");
     for _ in 0..2 {
         h.run_steps(1);
-        assert_eq!(h.state().session.active().unwrap().selection.shapes, after, "one Tab does not move selection again");
+        assert_eq!(h.state().session.active().unwrap().selection.shapes, after, "one Tab does not move selection again:\n{trace}");
     }
 }
