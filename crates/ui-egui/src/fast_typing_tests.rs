@@ -119,5 +119,12 @@ fn end_return_and_tab_reach_the_title_and_canvas_without_idle_frames() {
     h.input_mut().events.extend(stroke(Key::Tab, Modifiers::NONE));
     h.run_steps(1);
     assert_eq!(h.state().keys_after_hook, [Key::Tab]);
-    assert_ne!(h.state().session.active().unwrap().selection.shapes, before, "standalone Tab moves the slide selection immediately");
+    h.run_steps(1);
+    let after = h.state().session.active().unwrap().selection.shapes.clone();
+    assert_eq!(after.len(), 1, "standalone Tab selects exactly one shape");
+    assert_ne!(after, before, "standalone Tab moves the slide selection by the next frame");
+    for _ in 0..2 {
+        h.run_steps(1);
+        assert_eq!(h.state().session.active().unwrap().selection.shapes, after, "one Tab does not move selection again");
+    }
 }
