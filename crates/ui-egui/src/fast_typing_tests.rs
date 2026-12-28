@@ -149,7 +149,7 @@ fn end_return_and_tab_reach_the_title_and_focused_canvas() {
         canvas_focused = stop.as_ref().is_some_and(|stop| stop.keys.chrome_key && !stop.text);
         let focused = stop.map(|stop| (stop.id, stop.root, stop.keys.chrome_key, stop.text));
         let has_any = focus::has_any(&h.ctx);
-        let focus_holds_tab = keys::focus_holds(&h.ctx, &tab);
+        let focus_holds_tab = keys::focus_holds(&h.ctx, tab);
         trace.push(format!("frame {frame}: stop (id, root, chrome_key, text)={focused:?}, has_any={has_any}, focus_holds_tab={focus_holds_tab}"));
         if canvas_focused || frame == 10 {
             break;
