@@ -12,6 +12,7 @@ pub(crate) fn harness(session: Session, services: Services) -> egui_kittest::Har
 pub(crate) struct Framed {
     app: SlideApp,
     frame: Box<dyn FnMut(&mut SlideApp, &mut egui::Ui)>,
+    pub(crate) keys_after_hook: Vec<egui::Key>,
 }
 
 impl std::ops::Deref for Framed {
@@ -30,6 +31,11 @@ impl std::ops::DerefMut for Framed {
 impl eframe::App for Framed {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         SlideApp::raw_input_hook(&mut self.app, ctx, raw);
+        self.keys_after_hook.clear();
+        self.keys_after_hook.extend(raw.events.iter().filter_map(|event| match event {
+            egui::Event::Key { key, pressed: true, .. } => Some(*key),
+            _ => None,
+        }));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -44,7 +50,7 @@ pub(crate) fn harness_framed(
     builder: egui_kittest::HarnessBuilder<Framed>,
     frame: impl FnMut(&mut SlideApp, &mut egui::Ui) + 'static,
 ) -> egui_kittest::Harness<'static, Framed> {
-    builder.build_eframe(move |cc| Framed { app: window(cc, session, services, |_| {}), frame: Box::new(frame) })
+    builder.build_eframe(move |cc| Framed { app: window(cc, session, services, |_| {}), frame: Box::new(frame), keys_after_hook: Vec::new() })
 }
 
 /// Builds on the caller's size and clock, allowing shared file scripts or control services.

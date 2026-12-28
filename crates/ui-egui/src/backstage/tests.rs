@@ -129,6 +129,27 @@ fn every_page_renders() {
 }
 
 #[test]
+fn the_web_edition_hides_only_the_community_links() {
+    for hidden in [false, true] {
+        let mut h = new_app();
+        if hidden {
+            h.state_mut().hide_about_community_link();
+        }
+        h.state_mut().run("app.backstage", json!({"page": Page::About.id()})).unwrap();
+        h.run_steps(3);
+        let view = h.get_by_role_and_label(Role::Group, "File view");
+        assert_eq!(view.query_by_label("Join our community on Discord").is_none(), hidden);
+        assert!(view.query_by_label("Source on GitHub").is_some());
+        h.state_mut().run("app.backstage", json!({"page": Page::Home.id()})).unwrap();
+        h.run_steps(3);
+        let view = h.get_by_role_and_label(Role::Group, "File view");
+        assert_eq!(view.query_by_label("Join the ArtCraft community on Discord").is_none(), hidden);
+        assert!(view.query_by_label("More themes").is_some());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn the_embedded_about_page_hides_only_the_community_link() {
     for hidden in [false, true] {
         let mut h = new_app();
@@ -430,6 +451,43 @@ fn save_of_native_bytes_under_an_unsupported_name_suggests_a_native_copy() {
     assert_eq!(opened_pptx.format, Some(OpenedFileFormat::OpenXml));
     assert_eq!(opened_pptx.doc.slides.len(), slides);
     assert_eq!(files.file(backup), Some(original));
+}
+
+/// The web page asks before it is left while a presentation is unsaved, so a finished download has to count as saved.
+#[test]
+fn a_downloaded_presentation_is_saved_until_the_next_edit() {
+    let files = Arc::new(ScriptedFiles::held().in_browser());
+    let mut h = harness(Session::with_new(), files.clone());
+    let dirty = |h: &Harness<'_, SlideApp>| h.state().session.active().unwrap().is_dirty();
+    let downloaded = |name: &str| Picked::Downloaded(name.into());
+    for save_as in [false, true] {
+        h.state_mut().run("slide.new", json!({})).unwrap();
+        if save_as {
+            h.state_mut().save_as_dialog("pptx");
+        } else {
+            h.state_mut().save();
+        }
+        h.run_steps(2);
+        assert!(dirty(&h), "a save that is still waiting has saved nothing");
+        assert!(files.answer(downloaded("Talk")).is_some());
+        h.run_steps(2);
+        assert!(!dirty(&h), "save as: {save_as}");
+        assert_eq!(h.state().session.active().unwrap().path, None, "the page holds no file of it");
+    }
+
+    // An edit made while the browser was saving is not in the file, and an export is no save.
+    h.state_mut().run("slide.new", json!({})).unwrap();
+    h.state_mut().save();
+    h.run_steps(2);
+    h.state_mut().run("slide.new", json!({})).unwrap();
+    assert!(files.answer(downloaded("Talk")).is_some());
+    h.run_steps(2);
+    assert!(dirty(&h));
+    h.state_mut().export_as("pdf", json!({"dpi": 36}));
+    h.run_steps(2);
+    assert!(files.answer(downloaded("Talk.pdf")).is_some());
+    h.run_steps(2);
+    assert!(dirty(&h));
 }
 
 #[test]
@@ -772,7 +830,8 @@ fn start_screen_ignores_text_paste_and_ime_while_file_keys_navigate() {
         egui::Event::Ime(egui::ImeEvent::Commit("あ".into())),
     ]);
     h.key_press(Key::ArrowDown);
-    h.run_steps(2);
+    // The paste, the input method and the arrow each have a frame of their own.
+    h.run_steps(8);
     assert!(h.state().session.documents().is_empty());
     assert!(h.state().status.is_none());
     assert_eq!(page(&h), Some(Page::New));

@@ -12,14 +12,6 @@ macro_rules! tl {
     };
 }
 
-/// DeckCraft's identity for the update prompt and installed application menu.
-#[cfg(not(target_arch = "wasm32"))]
-pub const UPDATE_APP: craft::update::app::App = craft::update::app::App {
-    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.deckcraft.png")),
-    accent: Some([0xf0, 0x7a, 0x1e]),
-    ..craft::update::suite::DECKCRAFT
-};
-
 /// Agents in the open window through the ArtCraft Launcher's switch (desktop).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
@@ -33,6 +25,7 @@ pub mod eyedropper;
 pub mod flavor;
 pub mod i18n;
 pub mod icons;
+pub mod keystrokes;
 pub mod media;
 pub mod menus;
 pub mod opening;
@@ -69,16 +62,15 @@ use serde_json::{Value, json};
 
 #[cfg(test)]
 use app::web_image_files;
+pub use app::files::DOCUMENT_PURPOSE;
 pub use app::{AppError, key_name};
 use canvas::preview;
 pub use canvas::squiggles;
-#[cfg(not(target_arch = "wasm32"))]
-use dialogs::updates_ui;
 pub use panels as panes;
 pub use panels::{animtimeline, fillui, notes, selpane, thumbs};
 pub use platform::Platform;
 pub use ribbon::qat;
-pub use services::Services;
+pub use services::{CompletedBrowserSave, Services};
 use state::FilePlace;
 pub use state::{Brightness, RECENT_MAX, UiState, ViewMode, ZOOM_RANGE};
 
@@ -143,6 +135,8 @@ struct InputTarget {
 
 /// Presentation sessions and the transient state of their window.
 pub struct SlideApp {
+    /// Keys of a slow frame that wait for the next ones.
+    keystrokes: keystrokes::Keystrokes,
     /// Shared services also installed on the window context.
     pub(crate) host: craft::host::Host,
     control: Option<craft::automation::control::ControlChannel>,
@@ -207,6 +201,10 @@ pub struct SlideApp {
     pub(crate) caret_blink: Option<bool>,
     /// The input method context of the selected shape the canvas composes for (`text_host::show_selection_ime`).
     pub(crate) selection_ime: egui::ime_context::ImeContextTracker,
+    /// Text typed right after a click, until the slide has handled that click.
+    pub(crate) typed_after_click: Vec<String>,
+    /// The text box last shown on the slide.
+    pub(crate) slide_text: Option<egui::Id>,
     /// Shape Fill's last command colour, initially Accent 1.
     pub last_fill: Value,
     /// Shape Outline's last command colour, initially Text 1.
@@ -227,7 +225,7 @@ pub struct SlideApp {
     pub thesaurus_query: String,
     /// Whether the embedding host has disabled Presenter View for this app instance.
     pub(crate) presenter_disabled: bool,
-    /// Hide only the community link in the About dialog and File page for embedded Web startup.
+    /// Hide only the community link in the About dialog and on the File page: always in the web build.
     pub(crate) hide_about_community_link: bool,
     /// The running slide show.
     pub show: Option<show::Show>,
@@ -261,8 +259,6 @@ pub struct SlideApp {
     media_seen: HashMap<deckcraft_model::ShapeId, (u64, Option<deckcraft_model::SlideId>, Vec<deckcraft_model::ShapeId>)>,
     #[cfg(not(target_arch = "wasm32"))]
     print_previews: craft::platform::temp::TempFiles,
-    #[cfg(not(target_arch = "wasm32"))]
-    updates_rt: updates_ui::Runtime,
     /// Selection pane: folded groups and the Shift-run anchor.
     pub selpane: selpane::State,
     pub(crate) align_to: Option<(Vec<deckcraft_model::ShapeId>, bool)>,
@@ -293,7 +289,11 @@ mod datetime_tests;
 #[cfg(test)]
 mod eyedropper_tests;
 #[cfg(test)]
+mod fast_typing_tests;
+#[cfg(test)]
 mod field_frame_tests;
+#[cfg(test)]
+mod same_file_tests;
 #[cfg(test)]
 mod gpu_lock;
 #[cfg(test)]

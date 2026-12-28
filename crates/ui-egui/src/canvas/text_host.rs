@@ -397,6 +397,7 @@ pub(crate) fn show_editor(app: &mut crate::SlideApp, ui: &mut Ui, space: &Canvas
         return None;
     };
     let id = ui.make_persistent_id(("slide-text-editor", uid, target.shape, target.cell));
+    app.slide_text = Some(id);
     if focus::focused_rec(ui.ctx()).is_some_and(|record| record.stop.id != id && record.stop.text && !record.stop.keys.is_document_editor()) {
         return None;
     }

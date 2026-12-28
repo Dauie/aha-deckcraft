@@ -22,6 +22,16 @@ fn new_presentation_is_valid() {
 }
 
 #[test]
+fn the_legacy_builtin_theme_reopens_with_its_original_variants() {
+    let mut opened = Theme::default();
+    opened.name = "DeckCraft".into();
+    let variants = theme::theme_variants(&opened);
+    assert_eq!(variants[0].name, "DeckCraft");
+    opened.colors = variants[1].clone();
+    assert_eq!(theme::theme_variants(&opened), variants, "the next variant starts from the stored built-in key, not the selected variant");
+}
+
+#[test]
 fn placeholder_inherits_position_and_styles() {
     let p = Presentation::default();
     let s = &p.slides[0];

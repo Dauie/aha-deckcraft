@@ -1,10 +1,9 @@
 pub(crate) mod catalog;
 pub(crate) mod scheme;
 
+use super::keystrokes::Place;
 use super::services::Services;
 use super::state::{FilePlace, FilePurpose, LocatedPlace, RECENT_MAX, ViewMode};
-#[cfg(not(target_arch = "wasm32"))]
-use super::updates_ui;
 use super::{
     AnimPreview, FileTarget, HashMap, InputTarget, Perf, Platform, Session, SlideApp, Target, UiRequest, Value, backstage, dialogs, doc_window, json,
     media, menus, preview, qat, ribbon, show, sorter, status, toast,
@@ -101,22 +100,9 @@ impl SlideApp {
         let mut options = craft::settings::OpenOptions::<crate::settings::DeckSettings>::new(location);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use craft::settings::Settings as _;
-            let portable = craft::settings::Portable {
-                markers: crate::settings::DeckSettings::PORTABLE_MARKERS,
-                dir: crate::settings::DeckSettings::PORTABLE_DIR,
-            };
-            let resolved = craft::settings::paths::resolve_named(
-                crate::settings::DeckSettings::APP_ID,
-                crate::settings::DeckSettings::FOLDER_NAME,
-                &portable,
-                &options.location,
-                &options.probe,
-            );
-            if let Some(dir) = resolved.dir {
-                options.location = craft::settings::Location::Dir(dir.clone());
-                options.legacy = crate::settings::legacy(&dir);
-            } else {
+            // Never probe a portable sibling, old suite folder or automatic fallback.
+            // The desktop supplies the compiled channel root, or requests memory only.
+            if !matches!(&options.location, craft::settings::Location::Dir(dir) if dir.is_absolute()) {
                 options.location = craft::settings::Location::Memory;
             }
         }
@@ -149,6 +135,7 @@ impl SlideApp {
             notices,
             palette_open: false,
             palette_recents: Vec::new(),
+            keystrokes: Default::default(),
             palette_state: Default::default(),
             guide_selection: Default::default(),
             catalog,
@@ -176,6 +163,8 @@ impl SlideApp {
             canvas_menu: None,
             caret_blink: None,
             selection_ime: Default::default(),
+            typed_after_click: Vec::new(),
+            slide_text: None,
             last_fill: json!("accent1"),
             last_outline: json!("tx1"),
             last_font_color: None,
@@ -186,7 +175,8 @@ impl SlideApp {
             squiggles,
             thesaurus_query: String::new(),
             presenter_disabled: false,
-            hide_about_community_link: false,
+            // This edition's web page has no community of its own; the credits name the original project.
+            hide_about_community_link: cfg!(target_arch = "wasm32"),
             show: None,
             anim_preview: None,
             reuse_target: None,
@@ -205,8 +195,6 @@ impl SlideApp {
             media_seen: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             print_previews: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            updates_rt: Default::default(),
             selpane: Default::default(),
             align_to: None,
             doc_window: None,
@@ -225,7 +213,7 @@ impl SlideApp {
         Ok(app)
     }
 
-    /// Hide the community link in About for an embedding Web page.
+    /// Hide the community link in About and on the File page. The web build always does.
     pub fn hide_about_community_link(&mut self) {
         self.hide_about_community_link = true;
     }
@@ -239,7 +227,7 @@ impl SlideApp {
     /// Holds the close request until dirty presentations have passed the closing guard.
     pub fn close_decision(&mut self) -> embed::CloseDecision {
         let dirty: Vec<_> = self.session.documents().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.uid).collect();
-        if !dirty.is_empty() && !self.quit_allowed() {
+        if !self.quit_allowed() {
             if self.dialogs.closing.is_none() {
                 self.show = None;
                 self.start_closing(craft::quit::CloseScope::Quit, dirty);
@@ -250,7 +238,7 @@ impl SlideApp {
         }
     }
 
-    /// Completes the platform exit record, settings, update and preview cleanup once.
+    /// Completes the platform exit record, settings and preview cleanup once.
     pub fn leave(&mut self) {
         if std::mem::replace(&mut self.left, true) {
             return;
@@ -264,7 +252,6 @@ impl SlideApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.start_pending_update();
             self.cleanup_print_previews();
         }
     }
@@ -283,18 +270,6 @@ impl SlideApp {
     /// standing notice.
     pub fn shown_status(&mut self) -> Option<String> {
         self.fresh_status().map(str::to_owned).or_else(|| self.standing_status.clone())
-    }
-
-    /// Enables the desktop's automatic release check.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn enable_update_checks(&mut self) {
-        updates_ui::enable(self);
-    }
-
-    /// Starts the prepared update helper after settings have been saved.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn start_pending_update(&mut self) {
-        updates_ui::start_pending_update(self);
     }
 
     /// Posts a notice through the next shell pass, including over the File and show pages.
@@ -348,6 +323,12 @@ impl SlideApp {
     /// Supplies commands and root values once before the frame's first input pass.
     /// Additional layout passes read that input and apply only their own events.
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Before an agent's input is added, which is in steps already. Text on a slide is typed into the
+        // app's own editor, which egui does not know as a field. It stays selected behind whatever covers the slide.
+        let covered = self.show.is_some() || self.backstage_open() || self.palette_open || crate::dialogs::modal_open(ctx);
+        let on_slide = !covered && self.session.active().is_some_and(|st| st.selection.text.is_some());
+        let place = if on_slide { Place::Field } else { Place::of(ctx) };
+        self.keystrokes.hand_over(ctx, raw, place);
         // Commands the keys and clicks an agent queued fire here, held to its folders.
         let roots = self.agent_scope();
         deckcraft_engine::file_access::confine(roots.as_ref(), || self.input_pass(ctx, raw));
@@ -416,8 +397,6 @@ impl SlideApp {
         if WindowHost::of(ctx).injected_idle() {
             self.drain_intake(ctx);
             self.poll_opening();
-            #[cfg(not(target_arch = "wasm32"))]
-            updates_ui::tick(self, ctx);
             self.take_file_answers();
         }
         // AutoRecover writes the app's own folder, also while an agent's input is handled.
@@ -507,6 +486,7 @@ impl SlideApp {
                 app.shell_body_end(ui);
             })
             .show(ui, self);
+        self.keyboard_after_click(&ctx);
         self.perf.frame_ms = craft::platform::clock::monotonic_ms() - started;
         self.issue_captures(ui);
     }

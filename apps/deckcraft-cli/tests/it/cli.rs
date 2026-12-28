@@ -14,7 +14,7 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-const SUBCOMMANDS: [&str; 11] = ["info", "render", "render-transition", "convert", "run", "commands", "describe", "app", "mcp", "bench", "links"];
+const SUBCOMMANDS: [&str; 10] = ["info", "render", "render-transition", "convert", "run", "commands", "describe", "bench", "links", "mcp"];
 
 fn words(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -163,7 +163,7 @@ fn inline_commands_keep_their_existing_syntax_and_errors() {
     let titles = inspected_titles(&out);
     assert_eq!(titles.len(), 3);
     assert_eq!(titles[2], "Inline = #");
-    assert!(stderr(&cli(&["run", "--cmd", "slide.new={"])).starts_with("deckcraft-cli: slide.new: bad JSON:"));
+    assert!(stderr(&cli(&["run", "--cmd", "slide.new={"])).starts_with("aha-limelight-cli: slide.new: bad JSON:"));
     assert!(stderr(&cli(&["run", "--cmd", "no.such.command"])).contains("unknown command `no.such.command`"));
 }
 
@@ -171,13 +171,13 @@ fn inline_commands_keep_their_existing_syntax_and_errors() {
 fn an_unknown_subcommand_is_named_before_the_overview() {
     for args in [vec!["frobnicate"], vec!["help", "frobnicate"], vec!["--info", "--help"]] {
         let err = stderr(&cli(&args));
-        assert!(err.contains("unknown subcommand `") && err.contains("\n\ndeckcraft-cli works on"), "{args:?}: {err}");
+        assert!(err.contains("unknown subcommand `") && err.contains("\n\naha-limelight-cli works on"), "{args:?}: {err}");
     }
 }
 
 #[test]
 fn no_subcommand_shows_the_overview_and_fails() {
-    assert!(stderr(&cli(&[])).starts_with("deckcraft-cli works on"));
+    assert!(stderr(&cli(&[])).starts_with("aha-limelight-cli works on"));
 }
 
 #[test]
@@ -187,7 +187,9 @@ fn help_lists_every_subcommand_with_a_run_example() {
         for sub in SUBCOMMANDS {
             assert!(out.contains(&format!("\n  {sub} ")), "{flag} lacks {sub}: {out}");
         }
-        assert!(out.contains("deckcraft-cli run --cmd 'slide.new={\"title\":\"Q3 results\"}' --save q3.deckcraft"), "{out}");
+        assert!(out.contains("\n  mcp "), "{flag} lacks mcp: {out}");
+        assert!(!out.contains("\n  app "), "{flag} offers app: {out}");
+        assert!(out.contains("aha-limelight-cli run --cmd 'slide.new={\"title\":\"Q3 results\"}' --save q3.deckcraft"), "{out}");
     }
 }
 
@@ -198,16 +200,16 @@ fn every_subcommand_answers_help_and_does_nothing_else() {
     for sub in SUBCOMMANDS {
         for args in [vec![sub, "--help"], vec![sub, "-h", "out.png"], vec!["help", sub]] {
             let o = Command::new(crate::deckcraft_cli()).current_dir(&dir).args(&args).output().unwrap();
-            assert!(stdout(&o).starts_with(&format!("usage: deckcraft-cli {sub}")), "{args:?}");
+            assert!(stdout(&o).starts_with(&format!("usage: aha-limelight-cli {sub}")), "{args:?}");
         }
     }
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "help wrote nothing");
     std::fs::remove_dir_all(&dir).unwrap();
     for args in [["help", "version"], ["--version", "--help"]] {
-        assert!(stdout(&cli(&args)).starts_with("usage: deckcraft-cli --version"), "{args:?}");
+        assert!(stdout(&cli(&args)).starts_with("usage: aha-limelight-cli --version"), "{args:?}");
     }
     for args in [["help", "help"], ["help", "--help"]] {
-        assert!(stdout(&cli(&args)).starts_with("deckcraft-cli works on"), "{args:?}");
+        assert!(stdout(&cli(&args)).starts_with("aha-limelight-cli works on"), "{args:?}");
     }
 }
 
@@ -240,7 +242,7 @@ Parameters:
   rect            [x,y,w,h] pt
   text, optional  string
 
-Run it with: deckcraft-cli run --cmd 'shape.insert={…}'
+Run it with: aha-limelight-cli run --cmd 'shape.insert={…}'
 "
     );
     assert_eq!(
@@ -251,14 +253,14 @@ Parameters:
   size  pt
 Acts on the selected text or shapes.
 
-Run it with: deckcraft-cli run --cmd 'format.size={…}'
+Run it with: aha-limelight-cli run --cmd 'format.size={…}'
 "
     );
-    assert!(stdout(&cli(&["describe", "edit.copy"])).contains("Answers with {text, html?}.\n\nRun it with: deckcraft-cli run --cmd edit.copy\n"));
+    assert!(stdout(&cli(&["describe", "edit.copy"])).contains("Answers with {text, html?}.\n\nRun it with: aha-limelight-cli run --cmd edit.copy\n"));
     assert!(stdout(&cli(&["describe", "text.set"])).contains("Note: replaces the whole text, keeping the first run's formatting\n"));
     assert_eq!(
         stdout(&cli(&["describe", "shape.setDefault"])),
-        "shape.setDefault: Set as Default Shape.\n\nTakes no parameters.\nActs on the selected shapes.\n\nRun it with: deckcraft-cli run --cmd shape.setDefault\n"
+        "shape.setDefault: Set as Default Shape.\n\nTakes no parameters.\nActs on the selected shapes.\n\nRun it with: aha-limelight-cli run --cmd shape.setDefault\n"
     );
 }
 
@@ -267,7 +269,7 @@ fn describe_shows_alternative_sets_of_parameters() {
     assert!(stdout(&cli(&["describe", "slide.go"])).contains("Parameters:\n  either:\n    index\n  or:\n    id\n"));
     let remove = stdout(&cli(&["describe", "animation.remove"]));
     assert!(remove.contains("  or:\n    ids, optional  (all of the shapes' animations)\n"), "{remove}");
-    assert!(remove.ends_with("Run it with: deckcraft-cli run --cmd animation.remove\n") && !remove.contains("Note:"), "{remove}");
+    assert!(remove.ends_with("Run it with: aha-limelight-cli run --cmd animation.remove\n") && !remove.contains("Note:"), "{remove}");
     assert!(stdout(&cli(&["describe", "shape.move"])).contains(
         "  either:
     dx, optional      pt (relative)
@@ -304,7 +306,7 @@ fn the_desktop_launcher_protocol_is_refused() {
         let o = cli(args);
         assert_eq!(o.status.code(), Some(2), "{args:?}");
         let err = String::from_utf8_lossy(&o.stderr);
-        assert!(err.contains("desktop launcher protocol"), "{args:?}: {err}");
+        assert!(err.contains("Launcher, control and profile options are not supported"), "{args:?}: {err}");
     }
     // Everything after the delimiter is a file name, so the flags there are not the protocol.
     let o = cli(&["--", "--launch-profile"]);

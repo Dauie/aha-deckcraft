@@ -22,6 +22,10 @@ const LOADING_ID: &str = "deckcraft_loading";
 /// Start the browser shell: install logging, locate the canvas, launch the eframe runner,
 /// build the sample or blank deck, and replace the loading element when launch finishes.
 pub fn start() {
+    if !crate::aha_handoff::accepts_page() {
+        crate::aha_handoff::started(false);
+        return;
+    }
     eframe::WebLogger::init(log::LevelFilter::Info).ok();
     craft::font_catalog::app::start(craft::font_catalog::app::AppFonts { store_poll: None, ..Default::default() });
     wasm_bindgen_futures::spawn_local(async {
@@ -72,9 +76,15 @@ pub fn start() {
                     }
                     let wake = cc.egui_ctx.clone();
                     let files = BrowserFiles::new(move || wake.request_repaint());
-                    let files = if app_bridge.is_some() { files.page_saves(craft::web_host::files::page_save) } else { files };
-                    let host = Host::builder(AppInfo { id: "deckcraft", name: "DeckCraft", version: env!("CARGO_PKG_VERSION") })
-                        .files(Arc::new(files))
+                    let (files, kept): (Arc<dyn craft::host::Files>, _) = if app_bridge.is_some() {
+                        (Arc::new(files.page_saves(craft::web_host::files::page_save)), None)
+                    } else {
+                        let wake = cc.egui_ctx.clone();
+                        let kept = Arc::new(crate::kept_files::KeptFiles::new(Arc::new(files), move || wake.request_repaint()));
+                        (kept.clone(), Some(kept))
+                    };
+                    let host = Host::builder(AppInfo { id: env!("AHA_STUDIO_ID"), name: "Aha Limelight", version: env!("CARGO_PKG_VERSION") })
+                        .files(files)
                         .i18n(deckcraft_ui_egui::i18n::host_i18n())
                         .build();
                     let wake = cc.egui_ctx.clone();
@@ -99,6 +109,9 @@ pub fn start() {
                     } else {
                         crate::presenter::opener(&cc.egui_ctx)
                     };
+                    if let Some(kept) = kept {
+                        app.services.take_browser_saves = Some(Box::new(move || kept.take_completed()));
+                    }
                     if hide_about_community_link {
                         app.hide_about_community_link();
                     }
@@ -126,6 +139,7 @@ pub fn start() {
                 }),
             )
             .await;
+        crate::aha_handoff::started(result.is_ok());
         // Ready only once the runner is up: starting can still fail after the app is made.
         if let Some(bridge) = &bridge {
             match &result {
@@ -138,7 +152,7 @@ pub fn start() {
                 Ok(()) => el.remove(),
                 Err(e) => {
                     el.set_text_content(None);
-                    for text in [format!("DeckCraft failed to start: {e:?}"), "A browser with WebGPU or WebGL2 is required.".to_owned()] {
+                    for text in [format!("Aha Limelight failed to start: {e:?}"), "A browser with WebGPU or WebGL2 is required.".to_owned()] {
                         match document.create_element("p") {
                             Ok(paragraph) => {
                                 paragraph.set_text_content(Some(&text));
@@ -190,6 +204,16 @@ struct WebShell {
     drops: IntakeSender,
 }
 
+impl WebShell {
+    fn report_dirty(&self) {
+        if let Some(bridge) = &self.bridge {
+            bridge.report_dirty(&self.app);
+        } else {
+            craft::quit::web::hold_leave(self.app.blocks_browser_leave());
+        }
+    }
+}
+
 impl eframe::App for WebShell {
     /// Delegate one eframe logic pass to the wrapped application, opening the files the parent
     /// page sent first and telling it about unsaved changes after.
@@ -198,9 +222,7 @@ impl eframe::App for WebShell {
             bridge.open_files(&mut self.app);
         }
         self.app.logic(ctx);
-        if let Some(bridge) = &self.bridge {
-            bridge.report_dirty(&self.app);
-        }
+        self.report_dirty();
         if self.app.show.is_none()
             && let Some(host) = self.app.services.presenter.as_mut()
         {
@@ -236,6 +258,9 @@ impl eframe::App for WebShell {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
+        // A ribbon action can start a write after logic, before the browser handles a close.
+        self.report_dirty();
+        crate::aha_handoff::after_editor(ui);
     }
 }
 

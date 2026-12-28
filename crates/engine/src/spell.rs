@@ -594,6 +594,10 @@ fn strip_start(w: &[char], add: &str, strip: &str) -> Option<Vec<char>> {
 
 /// The folders searched for dictionaries, in order.
 pub fn search_dirs() -> Vec<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(dir) = STUDIO_DICTIONARIES.get() {
+        return dir.iter().filter(|path| studio_dictionary_can_read(path)).cloned().collect();
+    }
     let mut out = vec![];
     if let Some(v) = std::env::var_os("DECKCRAFT_DICTIONARIES") {
         out.extend(std::env::split_paths(&v));
@@ -687,6 +691,10 @@ pub fn find_in(dirs: &[PathBuf], lang: &str) -> Option<(PathBuf, PathBuf)> {
     let (full, base) = names(lang);
     let pair = |d: &Path, stem: &str| {
         let (a, b) = (d.join(format!("{stem}.aff")), d.join(format!("{stem}.dic")));
+        #[cfg(not(target_arch = "wasm32"))]
+        if !studio_dictionary_can_read(&a) || !studio_dictionary_can_read(&b) {
+            return None;
+        }
         (a.is_file() && b.is_file()).then_some((a, b))
     };
     for d in dirs {
@@ -779,6 +787,10 @@ pub fn dictionary(lang: &str) -> Option<Arc<Dictionary>> {
 /// Where Add to Dictionary keeps words: `user.dic` in DeckCraft's own dictionaries folder, one
 /// word per line (the Hunspell `.dic` format without a count).
 pub fn user_dictionary_path() -> Option<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(dir) = STUDIO_DICTIONARIES.get() {
+        return dir.as_ref().map(|dir| dir.join("user.dic"));
+    }
     if let Ok(p) = user_override().lock()
         && let Some(p) = p.clone()
     {
@@ -824,6 +836,22 @@ pub fn set_user_dictionary_path(path: PathBuf) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+static STUDIO_DICTIONARIES: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Select the Aha-only dictionaries before the standalone MCP or control session starts.
+/// No profile means no user dictionary or legacy dictionary search.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_studio_dictionaries(dir: Option<PathBuf>) {
+    let _ = STUDIO_DICTIONARIES.set(dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn studio_dictionary_can_read(path: &Path) -> bool {
+    STUDIO_DICTIONARIES.get().is_none()
+        || path.to_str().is_some_and(|path| crate::file_access::check_read(path).is_ok())
+}
+
 /// Bumped whenever the user dictionary changes, so cached results can be dropped.
 pub fn user_generation() -> u64 {
     user_state().lock().map(|u| u.generation).unwrap_or(0)
@@ -832,7 +860,10 @@ pub fn user_generation() -> u64 {
 fn with_user<T>(f: impl FnOnce(&HashSet<String>) -> T) -> Option<T> {
     let mut u = user_state().lock().ok()?;
     if u.words.is_none() {
-        let text = user_dictionary_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let path = user_dictionary_path();
+        #[cfg(not(target_arch = "wasm32"))]
+        let path = path.filter(|p| studio_dictionary_can_read(p));
+        let text = path.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         u.words = Some(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect());
     }
     u.words.as_ref().map(f)

@@ -95,7 +95,7 @@ impl Bridge {
     /// After each frame: tell the host when unsaved changes appear or go away (the crate does not
     /// repeat a state it already reported).
     pub fn report_dirty(&self, app: &SlideApp) {
-        self.host.post_dirty(app.session.documents().iter().any(|d| d.is_dirty()));
+        self.host.post_dirty(app.blocks_browser_leave());
     }
 
     /// Hear `deckcraft:open` and queue the file for the next frame.
@@ -107,7 +107,7 @@ impl Bridge {
             if data.size() >= MAX_OPEN_BYTES {
                 let label = name.as_deref().unwrap_or("a file");
                 log::warn!("host file {label} is 2 GiB or larger; not opened");
-                let _ = host.post_failed(&format!("{label} is 2 GiB or larger, which DeckCraft's web build cannot open"), None);
+                let _ = host.post_failed(&format!("{label} is 2 GiB or larger, which Aha Limelight's web build cannot open"), None);
                 return;
             }
             let FileData::Bytes(array) = data else {

@@ -167,12 +167,12 @@ fn open_other(name: &str, bytes: &[u8]) -> Result<(Presentation, Vec<String>, Ve
         return Ok((p, lost_slides, warnings));
     }
     if deckcraft_pptx::is_encrypted(bytes) {
-        return Err(EngineError::Other(format!("{name} is password-protected. DeckCraft can't open password-protected presentations yet.")));
+        return Err(EngineError::Other(format!("{name} is password-protected. Aha Limelight can't open password-protected presentations yet.")));
     }
     if deckcraft_ppt::sniff(bytes) {
         let (mut p, lost) = deckcraft_ppt::import_checked(bytes).map_err(|e| match e {
             deckcraft_ppt::PptError::Encrypted => {
-                EngineError::Other(format!("{name} is password-protected. DeckCraft can't open password-protected presentations yet."))
+                EngineError::Other(format!("{name} is password-protected. Aha Limelight can't open password-protected presentations yet."))
             }
             other => EngineError::Other(format!("{name}: {other}")),
         })?;
@@ -196,7 +196,7 @@ fn open_other(name: &str, bytes: &[u8]) -> Result<(Presentation, Vec<String>, Ve
         }
         return Ok((p, vec![], vec![]));
     }
-    Err(EngineError::Other(format!("{name}: not a presentation DeckCraft can read")))
+    Err(EngineError::Other(format!("{name}: not a presentation Aha Limelight can read")))
 }
 
 /// Fill in each audio and video clip's length and picture size from its bytes: a `.pptx` doesn't
@@ -573,7 +573,7 @@ pub fn writable_format_for_path(path: &str) -> Option<&'static str> {
 fn writable_format(path: &str) -> Result<&'static str> {
     writable_format_for_path(path).ok_or_else(|| {
         EngineError::Other(format!(
-            "{path}: DeckCraft cannot save this file type; save as .pptx, .potx, .ppsx, .deckcraft, .pdf, .png, .jpg/.jpeg, .gif, .txt, .md or .rtf"
+            "{path}: Aha Limelight cannot save this file type; save as .pptx, .potx, .ppsx, .deckcraft, .pdf, .png, .jpg/.jpeg, .gif, .txt, .md or .rtf"
         ))
     })
 }
@@ -1037,11 +1037,24 @@ where
 /// Records the serialized snapshot as the saved state of its originating document.
 /// Leaves later edits dirty and never switches or redirects a closed document.
 pub fn mark_saved_snapshot(s: &mut Session, uid: u64, snapshot: std::sync::Arc<deckcraft_model::Presentation>, path: Option<String>) -> Result<()> {
+    mark_saved_snapshot_with_suggestion(s, uid, snapshot, path, None)
+}
+
+/// Like `mark_saved_snapshot`, keeping a separate next-picker suggestion for standalone web saves.
+pub fn mark_saved_snapshot_with_suggestion(
+    s: &mut Session,
+    uid: u64,
+    snapshot: std::sync::Arc<deckcraft_model::Presentation>,
+    path: Option<String>,
+    suggested_name: Option<String>,
+) -> Result<()> {
     let st = s.docs.iter_mut().find(|d| d.uid == uid).ok_or_else(|| EngineError::Other("the presentation is closed".into()))?;
     st.saved_doc = snapshot;
+    st.saved_file_replaced = false;
     if path.is_some() {
         st.path = path;
         st.opened_format = None;
+        st.browser_save_suggestion = suggested_name;
     }
     st.revision += 1;
     if !st.is_dirty()

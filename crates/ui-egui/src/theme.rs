@@ -3,6 +3,17 @@
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 use serde::{Deserialize, Serialize};
 
+/// Name a built-in theme or colour variant in the UI, without changing its file and command key.
+pub(crate) fn design_label(name: &str) -> &str {
+    match name {
+        deckcraft_model::theme::DEFAULT_THEME_NAME => "Aha Limelight",
+        "DeckCraft 2" => "Aha Limelight 2",
+        "DeckCraft 3" => "Aha Limelight 3",
+        "DeckCraft 4" => "Aha Limelight 4",
+        _ => name,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Brightness {

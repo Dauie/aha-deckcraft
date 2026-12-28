@@ -36,7 +36,7 @@ fn main() {
         match std::env::var("DECKCRAFT_VERSION") {
             Ok(version) if build_channel::is_nightly_version(&version) => version,
             _ => {
-                eprintln!("nightly-v1 requires an explicit DECKCRAFT_VERSION feed identity");
+                eprintln!("nightly-v1 requires DECKCRAFT_VERSION (expected X.Y.Z-nightly.YYYYMMDD.<run>.<attempt>.g<sha12>)");
                 std::process::exit(1);
             }
         }
@@ -50,16 +50,15 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon(build_channel::windows_icon_path(nightly))
-        .set("ProductName", if nightly { "DeckCraft Nightly" } else { "DeckCraft" })
-        .set("FileDescription", if nightly { "DeckCraft Nightly presentations" } else { "DeckCraft presentations" })
-        .set("CompanyName", "Learning Machines LLC")
+        .set("ProductName", if nightly { "Aha Limelight Nightly" } else { "Aha Limelight" })
+        .set("FileDescription", if nightly { "Aha Limelight Nightly presentations" } else { "Aha Limelight presentations" })
+        .set("CompanyName", "Aha Studio contributors")
         .set("LegalCopyright", "Copyright (c) the DeckCraft authors. MIT OR Apache-2.0.")
-        .set("OriginalFilename", "deckcraft.exe")
-        .set("InternalName", "deckcraft");
-    if nightly {
-        // The Launcher verifies the PE ProductVersion against the exact feed identity, not FileVersion.
-        res.set("ProductVersion", &built_version);
-    }
+        .set("OriginalFilename", if nightly { "aha-limelight-nightly.exe" } else { "aha-limelight.exe" })
+        .set("InternalName", if nightly { "aha-limelight-nightly" } else { "aha-limelight" });
+    // Explicit for both channels; the launch protocol still uses the original CLI name.
+    res.set("ProductVersion", &built_version);
+    res.set("Comments", if nightly { "aha-limelight-nightly/nightly-v1" } else { "aha-limelight/stable" });
     if let Err(e) = res.compile() {
         if std::env::var_os("DECKCRAFT_REQUIRE_WINRES").is_some() {
             eprintln!("embedding Windows resources failed: {e}");

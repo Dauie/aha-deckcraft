@@ -300,7 +300,7 @@ pub fn handle(app: &mut SlideApp, ctx: &egui::Context, req: &ControlRequest) -> 
         #[cfg(not(target_arch = "wasm32"))]
         "ui.update.offer" => {
             let Some(tag) = s("tag") else { return err("missing `tag`") };
-            wrap(crate::updates_ui::offer(app, tag).map(|()| Value::Null))
+            wrap(crate::dialogs::updates_ui::offer(app, tag).map(|()| Value::Null))
         }
         "ui.prefs" => wrap(set_prefs(app, p)),
         #[cfg(not(target_arch = "wasm32"))]
@@ -313,11 +313,13 @@ pub fn handle(app: &mut SlideApp, ctx: &egui::Context, req: &ControlRequest) -> 
         "app.save" => wrap(app.run("file.save", p.clone())),
         "app.export" => wrap(app.run("file.export", p.clone())),
         "app.quit" => {
+            if app.browser_save_pending() {
+                return err(tl!("A save is still in progress."));
+            }
             if p.get("save").and_then(Value::as_bool) == Some(true) && !app.save_all() {
                 return err("not every presentation could be saved");
             }
-            // An empty Quit guard records automation's decision to discard without a prompt.
-            app.start_closing(craft::quit::CloseScope::Quit, Vec::new());
+            app.approve_automation_quit();
             if !app.quit_allowed() {
                 return err("the closing guard has not finished");
             }

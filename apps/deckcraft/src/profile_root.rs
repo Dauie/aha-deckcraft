@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use craft_nightly::AppProfileSpec;
 
 /// Canonical application identifier for DeckCraft nightly profile isolation.
-pub const APP_ID: &str = "deckcraft";
+pub const APP_ID: &str = "com.ahaos.studio.limelight";
 
-const STABLE_DIR_NAMES: &[&str] = &["DeckCraft", "deckcraft"];
+const STABLE_DIR_NAMES: &[&str] = &["DeckCraft", "deckcraft", "ai.storyteller.deckcraft", "ai.storyteller.deckcraft.nightly"];
 const FOLDER_ONLY_ENTRIES: &[&str] = &["Recovery", "Dictionaries", crate::LOG_DIR];
 
 /// Builds DeckCraft's [`AppProfileSpec`] for `craft-nightly`, preserving DeckCraft's exact
@@ -21,10 +21,10 @@ pub fn spec() -> AppProfileSpec {
 fn spec_with(env: impl Fn(&str) -> Option<OsString>) -> AppProfileSpec {
     AppProfileSpec {
         app_id: APP_ID,
-        display_name: "DeckCraft",
+        display_name: "Aha Limelight",
         stable_dir_names: STABLE_DIR_NAMES,
-        stable_package_id: "ai.storyteller.deckcraft",
-        nightly_package_id: "ai.storyteller.deckcraft.nightly",
+        stable_package_id: "com.ahaos.studio.limelight",
+        nightly_package_id: "com.ahaos.studio.limelight.nightly",
         profile_root_env: None,
         forbidden_env_vars: &[],
         portable_markers: &crate::app_dirs::PORTABLE_MARKERS,
@@ -129,11 +129,11 @@ mod tests {
     #[test]
     fn spec_preserves_deckcraft_isolation_constants() {
         let s = spec();
-        assert_eq!(s.app_id, "deckcraft");
-        assert_eq!(s.display_name, "DeckCraft");
-        assert_eq!(s.stable_dir_names, &["DeckCraft", "deckcraft"]);
-        assert_eq!(s.stable_package_id, "ai.storyteller.deckcraft");
-        assert_eq!(s.nightly_package_id, "ai.storyteller.deckcraft.nightly");
+        assert_eq!(s.app_id, "com.ahaos.studio.limelight");
+        assert_eq!(s.display_name, "Aha Limelight");
+        assert_eq!(s.stable_dir_names, &["DeckCraft", "deckcraft", "ai.storyteller.deckcraft", "ai.storyteller.deckcraft.nightly"]);
+        assert_eq!(s.stable_package_id, "com.ahaos.studio.limelight");
+        assert_eq!(s.nightly_package_id, "com.ahaos.studio.limelight.nightly");
         assert_eq!(s.profile_root_env, None);
         assert!(s.forbidden_env_vars.is_empty());
         assert_eq!(s.portable_markers, &["portable.txt"]);

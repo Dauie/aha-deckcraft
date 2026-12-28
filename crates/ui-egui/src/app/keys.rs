@@ -36,6 +36,7 @@ impl SlideApp {
         if self.session.active().is_none() || self.backstage_open() {
             return;
         }
+        let mut clicked = false;
         for event in ctx.input(|input| input.events.clone()) {
             if crate::dialogs::modal_open(ctx) || self.palette_open || self.backstage_open() {
                 break;
@@ -55,11 +56,13 @@ impl SlideApp {
                         self.set_status(error);
                     }
                 }
-                egui::Event::Text(text) if !focus::has_any(ctx) => {
-                    if self.session.active().is_some_and(|d| d.selection.text.is_some() || d.selection.shapes.len() == 1)
-                        && let Err(error) = self.session.type_text(&text)
-                    {
-                        self.set_status(error.to_string());
+                // The slide handles this frame's click after the keys, so the letters behind it wait for that.
+                egui::Event::PointerButton { .. } => clicked = true,
+                egui::Event::Text(text) if self.slide_takes_letters(ctx) => {
+                    if clicked || self.click_unfinished() || !self.typed_after_click.is_empty() {
+                        self.typed_after_click.push(text);
+                    } else {
+                        self.type_on_slide(ctx, &text);
                     }
                 }
                 // The canvas composes for a selected shape (`text_host::show_selection_ime`): the first preedit starts
@@ -76,6 +79,52 @@ impl SlideApp {
             }
         }
         self.drain_requests();
+    }
+
+    /// Types the letters that came after a click, once the slide has handled that click. A double click takes one more
+    /// frame, and typing before it has picked its word would replace all of the shape's text.
+    pub(super) fn keyboard_after_click(&mut self, ctx: &egui::Context) {
+        if self.typed_after_click.is_empty() {
+            return;
+        }
+        if self.show.is_some() || crate::dialogs::modal_open(ctx) || self.palette_open || self.backstage_open() {
+            self.typed_after_click.clear();
+        } else if self.click_unfinished() {
+            ctx.request_repaint();
+        } else {
+            for text in std::mem::take(&mut self.typed_after_click) {
+                self.type_on_slide(ctx, &text);
+            }
+        }
+    }
+
+    /// Whether a press on the slide still waits for its release. A freeform path spans several presses.
+    fn click_unfinished(&self) -> bool {
+        self.session.tool.dragging() && !self.session.tool.drawing_freeform()
+    }
+
+    /// Whether this pass's letters are the slide's to type: nothing has the keyboard, or only the slide's canvas has it,
+    /// which a click gives it and which takes no letters. The slide's text box is handed its own letters when the pass
+    /// begins, unless a press has just closed it. A slide show covers the slide, so nothing is typed there unseen.
+    fn slide_takes_letters(&self, ctx: &egui::Context) -> bool {
+        if self.show.is_some() {
+            return false;
+        }
+        if !focus::has_any(ctx) {
+            return true;
+        }
+        let editing = self.session.active().is_some_and(|d| d.selection.text.is_some());
+        focus::focused_rec(ctx)
+            .is_some_and(|rec| (rec.stop.keys.chrome_key && !rec.stop.text) || (self.slide_text == Some(rec.stop.id) && !editing))
+    }
+
+    /// Types into the text being edited, or with nothing focused into the one selected shape.
+    fn type_on_slide(&mut self, ctx: &egui::Context, text: &str) {
+        if self.session.active().is_some_and(|d| d.selection.text.is_some() || (d.selection.shapes.len() == 1 && !focus::has_any(ctx)))
+            && let Err(error) = self.session.type_text(text)
+        {
+            self.set_status(error.to_string());
+        }
     }
 }
 

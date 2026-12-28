@@ -322,8 +322,6 @@ pub(crate) fn pump(app: &mut SlideApp, ctx: &Context) {
         settle(app, ctx, host, &mut spelled);
         // PLAN: assumed spelling::refresh(&mut SlideApp, &Context, &mut DialogHost, bool) (dialogs-w15)
         spelling::refresh(app, ctx, host, spelled);
-        #[cfg(not(target_arch = "wasm32"))]
-        updates_ui::run(app, ctx, host);
     });
 }
 

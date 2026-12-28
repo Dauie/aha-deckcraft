@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+printf '%s\n' 'Aha Studio: legacy packaging disabled. No independent delivery path is qualified here.' >&2
+exit 2
 # Build and package DeckCraft for FreeBSD:
 #
 #   $DIST/deckcraft-<version>-freebsd-<arch>.tar.gz   bin/, share/ (desktop entry, icons, AppStream)

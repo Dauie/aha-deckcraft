@@ -1,7 +1,5 @@
 use super::catalog::{START_SCREEN, edit_command_of, is_ui_command};
 use super::files::SaveOutcome;
-#[cfg(not(target_arch = "wasm32"))]
-use super::updates_ui;
 use super::{SlideApp, Value, ViewMode, backstage, doc_window, json, media, qat};
 use crate::i18n;
 use craft::ui::patterns::panels::CommandPalette;
@@ -31,6 +29,8 @@ impl SlideApp {
         let before = self.session.active().map(current);
         let r = if is_ui_command(id) {
             self.run_ui(id, &params)
+        } else if id == "file.close" && self.browser_save_pending() {
+            Err(tl!("A save is still in progress.").into())
         } else if id == "file.save" && self.host.files().saves_to_page() && params.get("path").is_none() {
             match self.session.active() {
                 Some(d) => {
@@ -284,13 +284,7 @@ impl SlideApp {
                 return Ok(json!({"printed": self.print_pdf(p.clone())}));
             }
             "app.about" => self.open_dialog("about", p.clone()),
-            "app.checkUpdates" => {
-                // Nightly is updated by ArtCraft Launcher; its stable updater must stay idle.
-                #[cfg(not(target_arch = "wasm32"))]
-                updates_ui::request_check(self)?;
-                #[cfg(target_arch = "wasm32")]
-                return Err("updates are handled by the browser: reload the page".into());
-            }
+            "app.checkUpdates" => return Err("This edition receives updates only through Aha Store.".into()),
             "app.palette" => {
                 if !self.palette_open {
                     self.palette_state = Default::default();

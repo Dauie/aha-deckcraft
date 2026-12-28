@@ -2,24 +2,18 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
-/// The desktop app's agent settings (Preferences › AI Integrations), shared: plain `mcp` reads the
-/// closed-app choice and the agent folders the app saved.
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "../../deckcraft/src/agent_settings.rs"]
-mod agent_settings;
-mod automation_args;
-/// The desktop app's settings folder, shared: the open window publishes its agent connection there.
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "../../deckcraft/src/platform_dir.rs"]
-mod platform_dir;
-
 mod help;
+#[cfg(not(target_arch = "wasm32"))]
+mod automation_args;
+#[cfg(not(target_arch = "wasm32"))]
+mod mcp;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../../deckcraft/src/studio_profile/publication.rs"]
+mod publication;
 
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(not(target_arch = "wasm32"))]
-use craft::automation::args::{ControlOptions, EnvNames, FlagNames};
 use deckcraft_engine::Session;
 use serde_json::{Value, json};
 
@@ -31,7 +25,7 @@ macro_rules! outln {
             if e.kind() == std::io::ErrorKind::BrokenPipe {
                 STDOUT_CLOSED.store(true, Ordering::Relaxed);
             } else {
-                eprintln!("deckcraft-cli: can't write to stdout: {e}");
+                eprintln!("{CLI_COMMAND}: can't write to stdout: {e}");
                 std::process::exit(1);
             }
         }
@@ -50,7 +44,23 @@ fn stdout_line(args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
     stdout.write_all(format!("{args}\n").as_bytes())
 }
 
+const CLI_COMMAND: &str = env!("AHA_CLI_COMMAND");
+
+fn print_cli_version() -> ExitCode {
+    outln!("{} {}", CLI_COMMAND, env!("AHA_CLI_VERSION"));
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
+    let explicit_mcp = std::env::args_os().nth(1).is_some_and(|a| a == "mcp");
+    if studio_inherited(explicit_mcp) || std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| studio_reserved(&a, explicit_mcp)) {
+        eprintln!("Launcher, control and profile options are not supported in this edition.");
+        return ExitCode::from(2);
+    }
+    let mut probe = std::env::args_os().skip(1);
+    if probe.next().is_some_and(|flag| flag == "-V" || flag == "--version" || flag == "version") && probe.next().is_none() {
+        return print_cli_version();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // nightly-v1 is a desktop-only launcher protocol. Never let GUI profile arguments fall through
     // to stable CLI/MCP directory discovery.
@@ -59,13 +69,16 @@ fn main() -> ExitCode {
         .take_while(|arg| arg.as_str() != "--")
         .any(|arg| arg == "--launch-profile" || arg == "--profile-root" || arg.starts_with("--launch-profile=") || arg.starts_with("--profile-root="))
     {
-        eprintln!("nightly-v1 is supported only by the DeckCraft desktop launcher protocol");
+        eprintln!("This command does not accept desktop launcher options.");
         return ExitCode::from(2);
+    }
+    if args.first().is_some_and(|cmd| cmd == "app") {
+        return report(Err("Use an explicit mcp --connect endpoint for local control.".into()));
     }
     let rest = args.get(1..).unwrap_or(&[]);
     let asks_help = rest.iter().any(|a| a == "--help" || a == "-h");
     if let Some(page) = args.first().filter(|_| asks_help).and_then(|n| help::page(n)) {
-        outln!("{page}");
+        outln!("{}", edition_help(&page));
         return ExitCode::SUCCESS;
     }
     craft::font_catalog::app::configure(craft::font_catalog::app::AppFonts {
@@ -75,27 +88,25 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("help" | "--help" | "-h") => match rest.first() {
             None => {
-                outln!("{}", help::overview());
+                outln!("{}", edition_help(&help::overview()));
                 ExitCode::SUCCESS
             }
             Some(name) => match help::page(name) {
                 Some(page) => {
-                    outln!("{page}");
+                    outln!("{}", edition_help(&page));
                     ExitCode::SUCCESS
                 }
                 None => unknown(name),
             },
         },
-        Some("--version" | "-V" | "version") => {
-            outln!("deckcraft-cli {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
+        Some("--version" | "-V" | "version") => print_cli_version(),
         Some("info") => report(info(rest)),
         Some("bench") => report(bench(rest)),
         Some("render") => report(render(rest)),
         Some("render-transition") => report(render_transition(rest)),
         Some("convert") => report(convert(rest)),
         Some("run") => report(run(rest)),
+        Some("mcp") => report(mcp(rest)),
         Some("commands") => {
             let f = rest.first().map(|x| x.to_lowercase());
             for c in deckcraft_engine::command_specs()
@@ -110,8 +121,6 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("describe") => report(describe(rest.first().map(String::as_str))),
-        Some("app") => report(app(rest)),
-        Some("mcp") => report(mcp(rest)),
         Some("links") => {
             use deckcraft_engine::links::{APP_PAGE, DISCORD, GITHUB, WEBSITE};
             outln!("Discord   {DISCORD}\nWebsite   {WEBSITE}\nApp page  {APP_PAGE}\nGitHub    {GITHUB}");
@@ -126,19 +135,23 @@ fn is_help(arg: &str) -> bool {
     matches!(arg, "--help" | "-h")
 }
 
+// Rewrite only application-generated help, never user documents, paths or diagnostic values.
+fn edition_help(page: &str) -> String {
+    page.replace("deckcraft-cli", CLI_COMMAND).replace("DeckCraft", env!("AHA_CLI_DISPLAY"))
+}
+
 /// The help page of subcommand `name`, else the overview.
 fn help_page(name: &str) -> String {
-    help::page(name).unwrap_or_else(help::overview)
+    edition_help(&help::page(name).unwrap_or_else(help::overview))
 }
 
 fn unknown(sub: &str) -> ExitCode {
-    eprintln!("deckcraft-cli: unknown subcommand `{sub}`\n");
+    eprintln!("{CLI_COMMAND}: unknown subcommand `{sub}`\n");
     usage()
 }
 
 fn usage() -> ExitCode {
-    eprintln!("{}", help::overview());
-    eprintln!("\nCommunity: {}  ·  {}", deckcraft_engine::links::DISCORD, deckcraft_engine::links::APP_PAGE);
+    eprintln!("{}", edition_help(&help::overview()));
     ExitCode::FAILURE
 }
 
@@ -146,7 +159,7 @@ fn report(r: Result<(), String>) -> ExitCode {
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("deckcraft-cli: {e}");
+            eprintln!("{CLI_COMMAND}: {e}");
             ExitCode::FAILURE
         }
     }
@@ -171,13 +184,13 @@ fn warn_if_damaged(path: &str, opened: &serde_json::Value) {
     let count = |key: &str| opened.get(key).and_then(|v| v.as_array()).map_or(0, |a| a.len());
     let (slides, media) = (count("lostSlides"), count("damagedMedia"));
     if slides > 0 {
-        eprintln!("deckcraft-cli: warning: {path}: {slides} slide{} couldn't be read and left out", if slides == 1 { "" } else { "s" });
+        eprintln!("{CLI_COMMAND}: warning: {path}: {slides} slide{} couldn't be read and left out", if slides == 1 { "" } else { "s" });
     }
     for w in opened.get("importWarnings").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|w| w.as_str()) {
-        eprintln!("deckcraft-cli: warning: {path}: {w}");
+        eprintln!("{CLI_COMMAND}: warning: {path}: {w}");
     }
     if media > 0 {
-        eprintln!("deckcraft-cli: warning: {path}: {media} picture or media file{} couldn't be read", if media == 1 { "" } else { "s" });
+        eprintln!("{CLI_COMMAND}: warning: {path}: {media} picture or media file{} couldn't be read", if media == 1 { "" } else { "s" });
     }
 }
 
@@ -654,7 +667,7 @@ fn describe(id: Option<&str>) -> Result<(), String> {
     }
     let bare = params.is_empty() || params.iter().any(|p| params.iter().filter(|q| q.object == p.object).all(|q| q.optional));
     let call = if bare { c.id.to_string() } else { format!("'{}={{…}}'", c.id) };
-    outln!("\nRun it with: deckcraft-cli run --cmd {call}");
+    outln!("\nRun it with: {CLI_COMMAND} run --cmd {call}");
     Ok(())
 }
 
@@ -681,191 +694,11 @@ fn remark(args: &str) -> &str {
     after.strip_prefix('(').and_then(|n| n.strip_suffix(')')).unwrap_or(after)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn control_token(flags: ControlOptions) -> Result<String, String> {
-    let names = EnvNames::for_app("DECKCRAFT");
-    let options = ControlOptions::resolve_tokens(flags, &names).map_err(|error| error.to_string())?;
-    craft::automation::security::client_token(options.token.as_deref(), options.token_file.as_deref(), &FlagNames::default(), &names)
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(target_arch = "wasm32")]
-fn app(_args: &[String]) -> Result<(), String> {
-    Err("app: connecting to a desktop app requires a native build of deckcraft-cli".into())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn app(args: &[String]) -> Result<(), String> {
-    use deckcraft_mcp::{Backend, Remote, control_addr};
-    let mut port = deckcraft_mcp::DEFAULT_PORT.to_string();
-    let mut method: Option<String> = None;
-    let mut rest = vec![];
-    let mut tokens = ControlOptions::default();
-    let mut it = args.iter().cloned();
-    while let Some(a) = it.next() {
-        // PLAN: assumed ControlOptions::take_flag(&mut self, arg: &str, rest: &mut dyn Iterator<Item = String>) -> Result<bool, OptionsError> (platform-w1)
-        if tokens.take_flag(&a, &mut it).map_err(|error| error.to_string())? {
-            continue;
-        }
-        match a.as_str() {
-            "--port" => port = it.next().ok_or("--port needs a value")?,
-            "--method" => method = Some(it.next().ok_or("--method needs a name")?),
-            "--help" | "-h" => {
-                outln!("{}", help_page("app"));
-                return Ok(());
-            }
-            other => rest.push(other.to_string()),
-        }
-    }
-    let token = control_token(tokens)?;
-    let mut r = Remote::connect(&control_addr(&port), &token).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::PermissionDenied {
-            format!("DeckCraft app on port {port} refused the control token: {e}")
-        } else {
-            format!("no DeckCraft app on port {port} ({e}); start it with `deckcraft --control {port}` and pass its token with --control-token-file PATH or --control-token TOKEN")
-        }
-    })?;
-    let parse = |s: Option<&String>| -> Result<Value, String> {
-        s.map(|j| serde_json::from_str(j).map_err(|e| format!("bad JSON: {e}"))).transpose().map(|v| v.unwrap_or(json!({})))
-    };
-    let v = match method {
-        Some(m) => r.call(&m, parse(rest.first())?)?,
-        None => {
-            let id = rest.first().ok_or("app needs a COMMAND or --method")?;
-            r.call("engine.execute", json!({"command": id, "params": parse(rest.get(1))?}))?
-        }
-    };
-    outln!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
-    Ok(())
-}
-
-/// The stderr line `mcp --connect` prints: the flag works for one more release.
-#[cfg(not(target_arch = "wasm32"))]
-const CONNECT_DEPRECATED: &str = "deckcraft-cli: --connect is deprecated and will be removed in a later release; plain `deckcraft-cli mcp` finds the open DeckCraft window while AI agents are on in ArtCraft Launcher › Settings › AI agents";
-
-/// Plain `mcp`'s window lookup: the agent settings in the app's settings folder `dir`, the
-/// closed-app choice (`--when-closed` overrides the saved one) and the desktop app beside this CLI
-/// to start.
-#[cfg(not(target_arch = "wasm32"))]
-fn live_backend(dir: std::path::PathBuf, when_closed: Option<craft::automation::agents::WhenAppClosed>) -> deckcraft_mcp::agents::LiveBackend {
-    let mut cfg = deckcraft_mcp::agents::LiveConfig::new(dir, agent_settings::read_settings);
-    cfg.when_closed = when_closed;
-    cfg.launch = std::env::current_exe().ok().and_then(|cli| craft::automation::agents::launcher(&cli, deckcraft_mcp::agents::APP_EXE));
-    deckcraft_mcp::agents::LiveBackend::new(cfg)
-}
-
-/// `mcp`: the open DeckCraft window while the person lets agents use it (the ArtCraft Launcher's
-/// switch), found through its connection file on every tool call, otherwise a headless session
-/// (`deckcraft_mcp::agents`). `--headless`, `--sample` and the automation roots always run headless.
-/// `--connect PORT` drives an app started with `deckcraft --control PORT` (deprecated).
 fn mcp(args: &[String]) -> Result<(), String> {
-    use deckcraft_engine::file_access::{self, AutomationRoots};
-    use deckcraft_mcp::{Backend, Headless, Server};
     #[cfg(not(target_arch = "wasm32"))]
-    use deckcraft_mcp::{Remote, control_addr};
-    let mut connect: Option<String> = None;
-    let mut sample = false;
-    let mut headless = false;
-    let mut when_closed: Option<String> = None;
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut tokens = ControlOptions::default();
-    let mut roots_args = automation_args::AutomationArgs::new(None, None);
-    let mut it = args.iter().cloned();
-    while let Some(a) = it.next() {
-        if roots_args.consume(&a, &mut it)? {
-            continue;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        // PLAN: assumed ControlOptions::take_flag(&mut self, arg: &str, rest: &mut dyn Iterator<Item = String>) -> Result<bool, OptionsError> (platform-w1)
-        if tokens.take_flag(&a, &mut it).map_err(|error| error.to_string())? {
-            continue;
-        }
-        match a.as_str() {
-            "--connect" => connect = Some(it.next().ok_or("--connect needs a port or host:port")?),
-            "--sample" => sample = true,
-            "--headless" => headless = true,
-            "--when-closed" => when_closed = Some(it.next().ok_or("--when-closed needs launch, headless or error")?),
-            flag if flag.starts_with("--when-closed=") => when_closed = flag.strip_prefix("--when-closed=").map(str::to_owned),
-            "--help" | "-h" => {
-                outln!("{}", help_page("mcp"));
-                return Ok(());
-            }
-            other => return Err(format!("unknown mcp option `{other}`")),
-        }
-    }
-    let roots = AutomationRoots::new(&roots_args.read_roots, &roots_args.write_roots)?;
-    if roots.is_some() && connect.is_some() {
-        return Err("--automation-read-root and --automation-write-root confine the in-process server; a running app is not confined by them, \
-so drop --connect (or use --connect without the roots)"
-            .into());
-    }
-    if headless && connect.is_some() {
-        return Err("--headless runs without a window and --connect drives one: give one of them".into());
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let when_closed = match when_closed.as_deref() {
-        None => None,
-        Some(choice) => {
-            let parsed = craft::automation::agents::WhenAppClosed::parse(choice)
-                .ok_or_else(|| format!("--when-closed must be launch, headless or error, not `{choice}`"))?;
-            if connect.is_some() || headless || sample || roots.is_some() {
-                return Err(
-                    "--when-closed is for the open window of plain `mcp`; --connect, --headless, --sample and the automation roots never use it"
-                        .into(),
-                );
-            }
-            Some(parsed)
-        }
-    };
+    { mcp::serve(args) }
     #[cfg(target_arch = "wasm32")]
-    if when_closed.is_some() {
-        return Err("--when-closed needs a native build of deckcraft-cli".into());
-    }
-    // Plain `mcp`: the open window while agents may use it, found through the settings folder.
-    #[cfg(not(target_arch = "wasm32"))]
-    if connect.is_none() && !headless && !sample && roots.is_none() {
-        let dir = platform_dir::platform_dir(|key| std::env::var_os(key));
-        if let Some(dir) = dir {
-            let mut server = Server::new(Box::new(live_backend(dir, when_closed)));
-            let stdin = std::io::stdin();
-            return server.serve(stdin.lock(), std::io::stdout()).map_err(|e| e.to_string());
-        }
-        // No settings folder (no home folder): no window can be found either.
-    }
-    let backend: Box<dyn Backend> = match connect {
-        Some(c) => {
-            #[cfg(target_arch = "wasm32")]
-            return Err(format!("can't connect to the app at {c}: connected MCP requires a native build of deckcraft-cli"));
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                eprintln!("{CONNECT_DEPRECATED}");
-                let token = control_token(tokens)?;
-                Box::new(Remote::connect(&control_addr(&c), &token).map_err(|e| format!("can't reach the app at {c}: {e}"))?)
-            }
-        }
-        None => {
-            let mut h = Headless::new();
-            // `--sample` is the operator's own choice, made before the roots come into force.
-            if sample {
-                deckcraft_engine::sample::open_sample(&mut h.session).map_err(|e| e.to_string())?;
-            }
-            if let Some(roots) = roots {
-                // Every thread of this process, not only the server's: nothing reaches past the roots.
-                file_access::confine_process(roots.clone());
-                let show = |roots: Vec<String>| if roots.is_empty() { "none".to_string() } else { roots.join(", ") };
-                eprintln!(
-                    "deckcraft-cli: files confined: read roots {}, write roots {}",
-                    show(roots.read_roots().map(|r| r.display().to_string()).collect()),
-                    show(roots.write_roots().map(|r| r.display().to_string()).collect())
-                );
-                h = h.with_automation_roots(Some(roots));
-            }
-            Box::new(h)
-        }
-    };
-    let mut server = Server::new(backend);
-    let stdin = std::io::stdin();
-    server.serve(stdin.lock(), std::io::stdout()).map_err(|e| e.to_string())
+    { let _ = args; Err("MCP requires the native Aha Limelight CLI.".into()) }
 }
 
 #[cfg(test)]
@@ -908,7 +741,8 @@ mod tests {
         assert!(convert(&args(&["-h"])).is_ok());
         assert!(run(&args(&["--help"])).is_ok());
         assert!(describe(Some("--help")).is_ok());
-        assert!(mcp(&args(&["-h"])).is_ok());
+        assert!(mcp(&args(&["--headless", "--connect", "9001"])).is_err());
+        assert!(mcp(&args(&["--when-closed", "launch"])).is_err());
     }
 
     #[test]
@@ -1007,4 +841,31 @@ mod frame_path_tests {
         assert!(frame_paths("f.png", &[0.1001, 0.1002]).is_err());
         assert!(frame_paths("f.png", &[0.5, 0.5]).is_err());
     }
+}
+
+fn studio_reserved(arg: &std::ffi::OsStr, explicit_mcp: bool) -> bool {
+    let text = arg.to_string_lossy();
+    let key = text.split('=').next().unwrap_or_default();
+    matches!(key, "--launch-profile" | "--profile-root" | "--control" | "--bridge" | "--when-closed")
+        || key.starts_with("--control-") || (!explicit_mcp && (key == "--connect" || key.starts_with("--automation-")))
+}
+
+#[test]
+fn studio_rejects_implicit_control_and_launcher_options() {
+    for flag in ["--control=9111", "--connect", "--launch-profile", "--profile-root=x", "--control-token-file=x", "--automation-read-root"] {
+        assert!(studio_reserved(std::ffi::OsStr::new(flag), false));
+    }
+    assert!(!studio_reserved(std::ffi::OsStr::new("--version"), false));
+    assert!(!studio_reserved(std::ffi::OsStr::new("--connect"), true));
+    assert!(studio_reserved(std::ffi::OsStr::new("--control-token-file=x"), true));
+}
+
+fn studio_inherited(explicit_mcp: bool) -> bool {
+    ["DECKCRAFT", "AHA_LIMELIGHT", "AHA_LIMELIGHT_NIGHTLY"].iter().any(|prefix| {
+        ["CONTROL_PORT", "CONTROL_TOKEN", "CONTROL_TOKEN_FILE", "PROFILE_DIR", "PROFILE_ROOT", "CONFIG_DIR",
+         "AUTOMATION_READ_ROOT", "AUTOMATION_WRITE_ROOT"].iter().any(|suffix| {
+            !(explicit_mcp && *suffix == "CONFIG_DIR" && matches!(*prefix, "DECKCRAFT" | "AHA_LIMELIGHT"))
+                && std::env::var_os(format!("{prefix}_{suffix}")).is_some()
+         })
+    })
 }

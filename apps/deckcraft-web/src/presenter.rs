@@ -62,7 +62,7 @@ impl PopupApp {
         let peer = PopupPeer::connect("deckcraft", limits(MAX_SNAPSHOT, MAX_COMMAND), move || wake.request_repaint())
             .ok_or_else(|| "The audience window is unavailable".to_owned())?;
         if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-            document.set_title("Presenter View — DeckCraft");
+            document.set_title("Presenter View — Aha Limelight");
         }
         Ok(Self {
             peer,
@@ -192,5 +192,7 @@ impl eframe::App for PopupApp {
         deckcraft_ui_egui::presenter::apply_language(self.snapshot.as_ref());
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         AppShell::new(WindowKey::main()).page(true, SHOW_SCOPE, |_| None, |ui, cx, app: &mut Self| app.page(ui, cx)).show(ui, self);
+        // This window has the same loading screen as the editor.
+        crate::aha_handoff::after_editor(ui);
     }
 }

@@ -279,6 +279,150 @@ fn empty_bullet_preview_follows_click_type_enter_and_toggle() {
     assert!(deckcraft_engine::cmd::text::layout_for(st, st.selection.text.as_ref().unwrap()).unwrap().empty_bullets.is_empty());
 }
 
+/// The title's id and a screen point inside it, on a slide with nothing selected.
+fn empty_title(h: &mut Harness<'static, SlideApp>) -> (deckcraft_model::ShapeId, Pos2) {
+    h.state_mut().run("edit.deselect", json!({})).unwrap();
+    h.run_steps(3);
+    let st = h.state().session.active().unwrap();
+    assert!(st.selection.shapes.is_empty() && st.selection.text.is_none());
+    let sh = st.shapes().iter().find(|s| s.ph_type().is_some()).unwrap();
+    let x = deckcraft_engine::cmd::xfrm_of(&st.doc, &st.selection, sh);
+    (sh.id, screen(h.state(), x.x + x.w / 2.0, x.y + 30.0))
+}
+
+/// How clicks and the letters behind them reach the app.
+#[derive(Clone, Copy, Debug)]
+enum Arrive {
+    /// All in one frame, as a busy page hands them over.
+    Together,
+    /// The clicks with the first letters in one frame, the other letters each in a frame of their own.
+    Split,
+    /// Each event in a frame of its own.
+    Apart,
+}
+
+/// Clicks and types `letters` with no idle frame between them, quickly enough for a double click.
+fn click_and_type_at_once(h: &mut Harness<'static, SlideApp>, p: Pos2, clicks: usize, letters: &str, arrive: Arrive) {
+    h.hover_at(p);
+    h.run_steps(2);
+    let button = |pressed| Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let events: Vec<Event> =
+        [true, false].repeat(clicks).into_iter().map(button).chain(letters.chars().map(|letter| Event::Text(letter.into()))).collect();
+    let first = match arrive {
+        Arrive::Together => events.len(),
+        Arrive::Split => clicks * 2 + 2,
+        Arrive::Apart => 1,
+    };
+    let (first, rest) = events.split_at(first);
+    let frames = std::iter::once(first).chain(rest.chunks(1)).chain([[].as_slice(); 6]);
+    for events in frames {
+        let time = h.ctx.input(|i| i.time) + 0.05;
+        h.input_mut().time = Some(time);
+        h.input_mut().events.extend_from_slice(events);
+        h.step();
+    }
+}
+
+fn text_of(h: &Harness<'_, SlideApp>, id: deckcraft_model::ShapeId) -> String {
+    h.state().session.active().unwrap().shape(id).unwrap().text.as_ref().map(|t| t.text()).unwrap_or_default()
+}
+
+/// Letters that come with a click, or before the text box it opens takes keys, are typed once, where the click went.
+#[test]
+fn letters_right_after_a_click_are_typed_there_once() {
+    let mut typed = Vec::new();
+    for clicks in [1, 2] {
+        for arrive in [Arrive::Together, Arrive::Split, Arrive::Apart] {
+            let mut h = harness();
+            let (id, p) = empty_title(&mut h);
+            click_and_type_at_once(&mut h, p, clicks, "Hello", arrive);
+            let first = text_of(&h, id);
+            h.event(Event::Text(" there".into()));
+            h.run_steps(3);
+            typed.push((clicks, arrive, first, text_of(&h, id)));
+        }
+    }
+    assert!(typed.iter().all(|(_, _, first, then)| first == "Hello" && then == "Hello there"), "{typed:#?}");
+}
+
+/// Letters right after a double click replace the word it picks, as they do after a pause, and no other text.
+#[test]
+fn letters_right_after_a_double_click_replace_only_that_word() {
+    let title = || {
+        let mut h = harness();
+        let (id, p) = empty_title(&mut h);
+        h.state_mut().run("text.set", json!({"id": id.0, "text": "Alpha Beta Gamma"})).unwrap();
+        h.run_steps(3);
+        assert_eq!(text_of(&h, id), "Alpha Beta Gamma");
+        (h, id, p)
+    };
+    let (mut h, id, p) = title();
+    h.hover_at(p);
+    h.step();
+    click(&mut h, p);
+    click(&mut h, p);
+    h.run_steps(4);
+    h.event(Event::Text("Hello".into()));
+    h.run_steps(3);
+    let after_a_pause = text_of(&h, id);
+    let words: Vec<&str> = after_a_pause.split(' ').collect();
+    assert!(words.len() == 3 && words.contains(&"Hello"), "{after_a_pause:?}");
+    let typed = [Arrive::Together, Arrive::Split, Arrive::Apart].map(|arrive| {
+        let (mut h, id, p) = title();
+        click_and_type_at_once(&mut h, p, 2, "Hello", arrive);
+        (arrive, text_of(&h, id))
+    });
+    assert!(typed.iter().all(|(_, text)| *text == after_a_pause), "{after_a_pause:?} after a pause, at once {typed:#?}");
+}
+
+/// A click beside every shape takes the selection away first, so the letters after it change nothing.
+#[test]
+fn letters_right_after_a_click_beside_a_shape_leave_that_shape_alone() {
+    for arrive in [Arrive::Together, Arrive::Split, Arrive::Apart] {
+        let mut h = harness();
+        let (id, _) = empty_title(&mut h);
+        h.state_mut().run("edit.select", json!({"ids": [id.0]})).unwrap();
+        h.event(Event::Text("Title".into()));
+        h.run_steps(3);
+        assert_eq!(text_of(&h, id), "Title");
+        h.state_mut().run("text.exit", json!({})).unwrap();
+        h.state_mut().run("edit.select", json!({"ids": [id.0]})).unwrap();
+        h.run_steps(3);
+        assert_eq!(h.state().session.active().unwrap().selection.shapes, [id]);
+        let beside = screen(h.state(), 5.0, 5.0);
+        click_and_type_at_once(&mut h, beside, 1, "lost", arrive);
+        assert_eq!(text_of(&h, id), "Title", "{arrive:?}");
+    }
+}
+
+/// Letters pressed in a slide show, before and after a click in it, change nothing on the slide behind it.
+#[test]
+fn letters_in_a_slide_show_leave_the_slide_alone() {
+    let mut typed = Vec::new();
+    for editing in [true, false] {
+        let mut h = harness();
+        h.state_mut().ui.presenter_view = false;
+        let (id, p) = empty_title(&mut h);
+        click_and_type_at_once(&mut h, p, 1, "Title", Arrive::Apart);
+        if !editing {
+            h.state_mut().run("text.exit", json!({})).unwrap();
+            h.state_mut().run("edit.select", json!({"ids": [id.0]})).unwrap();
+            h.run_steps(3);
+        }
+        assert_eq!(text_of(&h, id), "Title");
+        assert_eq!(h.state().session.active().unwrap().selection.text.is_some(), editing);
+        h.state_mut().start_show(0, false);
+        h.run_steps(3);
+        h.event(Event::Text("x".into()));
+        h.run_steps(3);
+        let before = text_of(&h, id);
+        click_and_type_at_once(&mut h, pos2(600.0, 400.0), 1, "yz", Arrive::Apart);
+        assert!(h.state().show.is_some());
+        typed.push((editing, before, text_of(&h, id)));
+    }
+    assert!(typed.iter().all(|(_, before, after)| before == "Title" && after == "Title"), "{typed:#?}");
+}
+
 /// Double-clicking a table cell edits it with the caret drawn in that cell, where clicked.
 #[test]
 fn double_click_in_a_table_cell_shows_the_caret_there() {

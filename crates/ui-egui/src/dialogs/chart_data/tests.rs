@@ -163,6 +163,22 @@ fn chart_data_selection_change_keeps_each_edit_with_its_cell() {
     assert_eq!(active_values(&h), [Some(50.57), Some(30.27), ORIGINAL[2]]);
 }
 
+/// A slow frame brings both numbers and the Enter between them at once.
+#[test]
+fn chart_data_numbers_typed_at_once_go_into_their_cells() {
+    let mut h = harness();
+    open(&mut h);
+    h.get_by_role_and_label(Role::Dialog, "Chart Data").get_by_role_and_label(Role::GridCell, "50.5").click();
+    h.run_steps(2);
+    let letter = |text: &str| egui::Event::Text(text.into());
+    let enter =
+        |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+    h.input_mut().events.extend([letter("4"), letter("2"), enter(true), enter(false), letter("7"), letter("5")]);
+    h.run_steps(12);
+    press(&mut h, "OK");
+    assert_eq!(active_values(&h), [Some(42.0), Some(75.0), ORIGINAL[2]]);
+}
+
 /// Holds Alt, which turns Cancel into Reset, and clicks it.
 fn reset(h: &mut Harness<'_, SlideApp>) {
     h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::ALT));

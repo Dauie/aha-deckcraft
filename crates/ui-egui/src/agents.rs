@@ -20,9 +20,9 @@ use serde_json::{Value, json};
 use crate::SlideApp;
 
 /// The id the ArtCraft Launcher's app list names DeckCraft by (its catalog id).
-pub const LAUNCHER_APP_ID: &str = "deckcraft";
+pub const LAUNCHER_APP_ID: &str = "com.ahaos.studio.limelight.disabled";
 /// The app's name in messages and its default agent folder (`Documents/ArtCraft/Agents/DeckCraft`).
-pub const APP_NAME: &str = "DeckCraft";
+pub const APP_NAME: &str = "Aha Limelight";
 /// The id of the Preferences page of the agent settings, and the key they sit under in its draft.
 pub const PAGE: &str = "integrations";
 /// The page's title in Preferences, as PhotoCraft names it.
@@ -41,6 +41,9 @@ pub struct Agents {
     settings: AgentSettings,
     save: SaveFn,
     default_folder: Option<PathBuf>,
+    /// Set only by the tests of what a link may reach: this edition itself never opens one.
+    #[cfg(test)]
+    opened_by_test: bool,
 }
 
 impl Agents {
@@ -54,7 +57,9 @@ impl Agents {
             switch,
             settings,
             save,
-            default_folder: craft::control::agents::default_folder(APP_NAME),
+            default_folder: None,
+            #[cfg(test)]
+            opened_by_test: false,
         }
     }
 
@@ -91,8 +96,11 @@ impl Agents {
 
     /// Whether the launcher's switch lets agents use DeckCraft now.
     pub fn allowed(&self) -> bool {
-        // DeckCraft had no agent consent of its own before the switch.
-        self.switch.allows(false)
+        #[cfg(test)]
+        if self.opened_by_test {
+            return self.switch.allows(false);
+        }
+        false // No inherited consent, even if a link is supplied by a different caller.
     }
 
     /// Saves `settings`; the link applies them on the next pass.

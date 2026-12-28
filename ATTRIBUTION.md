@@ -14,19 +14,11 @@ artwork. The ribbon and menu icons stay original drawings.
 
 | Asset | Author | Source | Licence | Used for |
 |---|---|---|---|---|
-| `docs/brand/artcraft-logo.svg`, `docs/brand/artcraft-logo.png` | ArtCraft Team | ArtCraft brand kit (project owner) | ArtCraft trademark, `docs/brand/LICENSE-brand.txt` (not open source) | README header |
-| `docs/brand/artcraft-logo-white.svg`, `docs/brand/artcraft-logo-white.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft trademark, `docs/brand/LICENSE-brand.txt` | README header (dark mode) |
-| `docs/brand/artcraft-mark.svg`, `docs/brand/artcraft-mark.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft trademark, `docs/brand/LICENSE-brand.txt` | README footer, About |
-| `docs/brand/artcraft-mark-black.svg`, `docs/brand/artcraft-mark-black.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft trademark, `docs/brand/LICENSE-brand.txt` | Mark for light backgrounds |
 | `docs/brand/LICENSE-brand.txt` | ArtCraft Team | ArtCraft brand kit | — (licence text) | Terms for the ArtCraft marks |
-| `assets/app-icon/deckcraft-1024.png`, `assets/app-icon/hicolor/*/apps/ai.storyteller.deckcraft.png` | DeckCraft contributors | rendered by DeckCraft from `assets/app-icon/icon-source.deckcraft` (shapes only) | MIT OR Apache-2.0 | Placeholder app icon (presentation board) until the mascot icon is drawn |
-| `assets/app-icon/deckcraft-mark.svg` | DeckCraft contributors | Original drawing of the app icon’s card and play triangle | MIT OR Apache-2.0 | About and the Backstage mark |
 | `packaging/macos/dmg/background.svg` | @XusBadia | DeckCraft macOS DMG window background, original work for this repository (2026-10-08), derived from the DeckCraft app icon `assets/app-icon/deckcraft-1024.png` (referenced via `<image>`, not copied); text is outlined Inter / JetBrains Mono glyph paths | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Finder window of the macOS DMG; `packaging/macos/dmg/generate.py` renders it to `background.tiff` |
 | `packaging/macos/dmg/background.tiff` | @XusBadia | Rendered from `packaging/macos/dmg/background.svg` by `packaging/macos/dmg/generate.py` | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | 1x + 2x HiDPI TIFF for the macOS DMG window; includes the app icon (see its row) and LittleCMS's built-in sRGB profile ("No copyright, use freely") |
-| `assets/app-icon/deckcraft.icns`, `assets/app-icon/deckcraft.ico` | DeckCraft contributors | generated from the PNGs above by `packaging/icons.sh` (sips/iconutil, `cargo xtask ico`) | MIT OR Apache-2.0 | macOS and Windows app icons |
 | `assets/app-icon/deckcraft-nightly*` (`deckcraft-nightly.png`, `deckcraft-nightly-1024.png`, `deckcraft-nightly.ico`, `deckcraft-nightly.icns`) | @skylartaylor | derivative of `assets/app-icon/deckcraft-1024.png` and `assets/app-icon/icon-source.deckcraft`, recoloured in code (background `#f26b1d` → `#a6420c`; foreground, padding and accent bars unchanged; native-size frames area-averaged from the 1024 master); recorded in `assets/app-icon/nightly-provenance.json` | MIT OR Apache-2.0 | DeckCraft Nightly app icon: window/desktop icon, macOS `CFBundleIconFile`, Windows resources and `.ico` |
 | `assets/app-icon/nightly-provenance.json` | @skylartaylor | written alongside the nightly icons above; names their inputs, the recolour method and every output SHA-256 | MIT OR Apache-2.0 | Provenance of the DeckCraft Nightly icons |
-| `assets/app-icon/hicolor/scalable/apps/ai.storyteller.deckcraft.svg` | DeckCraft contributors | the shapes of `assets/app-icon/icon-source.deckcraft` written out as SVG (same coordinates, colours and corner radii) | MIT OR Apache-2.0 | Scalable app icon for Linux desktops (hicolor theme) |
 | `assets/app-icon/icon-source.deckcraft` | DeckCraft contributors | made with `deckcraft-cli run` (see git history) | MIT OR Apache-2.0 | Source of the placeholder icon |
 | `docs/images/editor.png`, `docs/images/shape-format.png`, `docs/images/format-pane.png`, `docs/images/slide-sorter.png`, `docs/images/dark-mode.png`, `docs/images/sample-deck.png` | DeckCraft contributors | Screenshots of DeckCraft and slides rendered by `deckcraft-cli` from the built-in sample deck (original content; Inter font, OFL-1.1) | MIT OR Apache-2.0 | README screenshots |
 | `crates/media/tests/fixtures/tone*` (`tone.mp3`, `.m4a`, `.aac`, `.ogg`, `.opus`, `.flac`, `.wma`, `tone-alac.m4a`) | DeckCraft contributors | synthesised 0.5 s 440 Hz sine, encoded by `crates/media/tests/fixtures/make.sh` (ffmpeg as the encoder only) | CC0-1.0 | Audio decoding tests |
@@ -111,3 +103,77 @@ in craft-fonts, including the LXGW Reserved Font Names and original Klee notice.
 ## FreeBSD audio
 
 The FreeBSD build uses [Storytold’s CPAL 0.18.2 fork](https://github.com/storytold/cpal/tree/ec472292dccc9969d9dfe407adc605b5e61f1e04) (Apache-2.0) with the [pulseaudio 0.3.2 client](https://crates.io/crates/pulseaudio/0.3.2) (MIT). Its licence is in `NOTICE`.
+
+## Aha Limelight — replacement artwork
+
+Only the files below have been replaced. Earlier descriptions of their drawing, rendering and licences apply to the upstream revisions, not to these bytes. The following channel supplement also replaces Nightly assets. Other authors, screenshots and their grants are unchanged. No trademark rights are granted.
+
+| Path | Title | Author | Source | Licence | Used for |
+|---|---|---|---|---|---|
+| `assets/app-icon/deckcraft-1024.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/deckcraft-mark.svg` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/deckcraft.icns` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/deckcraft.ico` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/128x128/apps/ai.storyteller.deckcraft.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/16x16/apps/ai.storyteller.deckcraft.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/24x24/apps/ai.storyteller.deckcraft.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/256x256/apps/ai.storyteller.deckcraft.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/32x32/apps/ai.storyteller.deckcraft.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/48x48/apps/ai.storyteller.deckcraft.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/512x512/apps/ai.storyteller.deckcraft.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/64x64/apps/ai.storyteller.deckcraft.png` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/scalable/apps/ai.storyteller.deckcraft.svg` | Aha Limelight application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `docs/brand/aha-limelight-logo-white.png` | Aha Limelight wordmark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-limelight-logo-white.svg` | Aha Limelight wordmark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-limelight-logo.png` | Aha Limelight wordmark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-limelight-logo.svg` | Aha Limelight wordmark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-limelight-mark-black.png` | Aha Limelight mark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-limelight-mark-black.svg` | Aha Limelight mark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-limelight-mark.png` | Aha Limelight mark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-limelight-mark.svg` | Aha Limelight mark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+
+### Upstream history (not the current artwork)
+
+At d188f9f875820488b7f6bf67b1f32e23b11fd184 the following entries applied. Directory entries still cover any untouched files.
+
+> docs/brand/artcraft-logo.svg, docs/brand/artcraft-logo.png · ArtCraft Team · ArtCraft brand kit (project owner) · ArtCraft trademark, docs/brand/LICENSE-brand.txt (not open source) · README header
+>
+> docs/brand/artcraft-logo-white.svg, docs/brand/artcraft-logo-white.png · ArtCraft Team · ArtCraft brand kit · ArtCraft trademark, docs/brand/LICENSE-brand.txt · README header (dark mode)
+>
+> docs/brand/artcraft-mark.svg, docs/brand/artcraft-mark.png · ArtCraft Team · ArtCraft brand kit · ArtCraft trademark, docs/brand/LICENSE-brand.txt · README footer, About
+>
+> docs/brand/artcraft-mark-black.svg, docs/brand/artcraft-mark-black.png · ArtCraft Team · ArtCraft brand kit · ArtCraft trademark, docs/brand/LICENSE-brand.txt · Mark for light backgrounds
+>
+> assets/app-icon/deckcraft-1024.png, assets/app-icon/hicolor/*/apps/ai.storyteller.deckcraft.png · DeckCraft contributors · rendered by DeckCraft from assets/app-icon/icon-source.deckcraft (shapes only) · MIT OR Apache-2.0 · Placeholder app icon (presentation board) until the mascot icon is drawn
+>
+> assets/app-icon/deckcraft-mark.svg · DeckCraft contributors · Original drawing of the app icon’s card and play triangle · MIT OR Apache-2.0 · About and the Backstage mark
+>
+> assets/app-icon/deckcraft.icns, assets/app-icon/deckcraft.ico · DeckCraft contributors · generated from the PNGs above by packaging/icons.sh (sips/iconutil, cargo xtask ico) · MIT OR Apache-2.0 · macOS and Windows app icons
+>
+> assets/app-icon/hicolor/scalable/apps/ai.storyteller.deckcraft.svg · DeckCraft contributors · the shapes of assets/app-icon/icon-source.deckcraft written out as SVG (same coordinates, colours and corner radii) · MIT OR Apache-2.0 · Scalable app icon for Linux desktops (hicolor theme)
+>
+
+## Aha Limelight — channel artwork and provenance
+
+The following entries supersede descriptions of the corresponding upstream art and
+its generation above. Earlier credits apply to the original revisions, not the replacement
+bytes. Historical upstream authors and rights are retained. The Aha wordmarks use outlined
+Inter. See `LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE`. No trademark rights are granted.
+
+| Path | Title | Author | Source | Licence |
+|---|---|---|---|---|
+| `assets/app-icon/deckcraft-nightly-1024.png` | Aha Limelight Nightly | Aha Studio contributors | Channel derivative of approved Aha RGBA exports | MIT OR Apache-2.0 |
+| `assets/app-icon/deckcraft-nightly.icns` | Aha Limelight Nightly | Aha Studio contributors | Channel derivative of approved Aha RGBA exports | MIT OR Apache-2.0 |
+| `assets/app-icon/deckcraft-nightly.ico` | Aha Limelight Nightly | Aha Studio contributors | Channel derivative of approved Aha RGBA exports | MIT OR Apache-2.0 |
+| `assets/app-icon/deckcraft-nightly.png` | Aha Limelight Nightly | Aha Studio contributors | Channel derivative of approved Aha RGBA exports | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/128x128/apps/com.ahaos.studio.limelight.png` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/16x16/apps/com.ahaos.studio.limelight.png` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/24x24/apps/com.ahaos.studio.limelight.png` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/256x256/apps/com.ahaos.studio.limelight.nightly.png` | Aha Limelight Nightly | Aha Studio contributors | Channel derivative of approved Aha RGBA exports | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/256x256/apps/com.ahaos.studio.limelight.png` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/32x32/apps/com.ahaos.studio.limelight.png` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/48x48/apps/com.ahaos.studio.limelight.png` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/512x512/apps/com.ahaos.studio.limelight.png` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/64x64/apps/com.ahaos.studio.limelight.png` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/hicolor/scalable/apps/com.ahaos.studio.limelight.svg` | Aha Limelight | Aha Studio contributors | Original Aha artwork | MIT OR Apache-2.0 |
+| `assets/app-icon/nightly-provenance.json` | Aha Limelight Nightly | Aha Studio contributors | Channel derivative of approved Aha RGBA exports | MIT OR Apache-2.0 |

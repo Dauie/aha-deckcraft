@@ -7,6 +7,12 @@ pub struct Subcommand {
 
 pub const SUBCOMMANDS: &[Subcommand] = &[
     Subcommand {
+        name: "mcp",
+        usage: "mcp [--headless | --connect PORT] [--automation-read-root DIR] [--automation-write-root DIR]",
+        summary: "serve MCP on stdio, headless by default or connected to an explicit local port",
+        details: "Start the Stable app with --control PORT before using --connect. The token comes from the Aha profile.\nAHA_LIMELIGHT_CONFIG_DIR overrides the headless profile; an empty value selects no profile.\nAutomation roots apply only to headless sessions. No launcher consent is read.",
+    },
+    Subcommand {
         name: "info",
         usage: "info FILE",
         summary: "print a presentation's slides, layouts and theme as JSON",
@@ -106,8 +112,8 @@ the id of an inserted shape.",
         name: "commands",
         usage: "commands [FILTER]",
         summary: "list the commands run can use, one per line",
-        details: "Lists the commands that run --cmd, app and the MCP server take, one per line: the id, its name in
-the app and its parameters. FILTER keeps the commands whose id or name contains it, ignoring case.
+        details: "Lists the commands that run --cmd takes, one per line: the id, its name in the app and its
+parameters. FILTER keeps the commands whose id or name contains it, ignoring case.
 
   deckcraft-cli commands format.
 
@@ -124,48 +130,6 @@ calls it.
   deckcraft-cli describe shape.insert",
     },
     Subcommand {
-        name: "app",
-        usage: "app [--port PORT] [--control-token TOKEN | --control-token-file PATH] (COMMAND [PARAMS] | --method METHOD [PARAMS])",
-        summary: "run a command in the DeckCraft app started with --control",
-        details: "Sends one request to the DeckCraft app started with `deckcraft --control PORT` (port 7979 by default)
-and prints its answer as JSON. COMMAND [PARAMS] runs a command, as run --cmd does; --method METHOD
-[PARAMS] calls a control-channel method such as ui.screenshot. PARAMS is a JSON object.
-
-Authenticate with the app's per-launch token: --control-token-file PATH reads its token file;
---control-token TOKEN supplies the token directly. DECKCRAFT_CONTROL_TOKEN and
-DECKCRAFT_CONTROL_TOKEN_FILE supply fallbacks when their corresponding flags are absent.
-Start the app with --control-token-file PATH to have it create or read that file.
-
-  deckcraft-cli app --control-token-file PATH shape.insert '{\"preset\":\"star5\",\"rect\":[100,100,200,200]}'
-  deckcraft-cli app --control-token-file PATH --method ui.screenshot '{\"path\":\"/tmp/shot.png\"}'",
-    },
-    Subcommand {
-        name: "mcp",
-        usage: "mcp [--headless] [--when-closed launch|headless|error] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...",
-        summary: "serve the commands to an agent over MCP on stdio",
-        details: "Runs a Model Context Protocol server on stdin and stdout. Every tool call goes to the open DeckCraft
-window while AI agents may use it (ArtCraft Launcher > Settings > AI agents), found through the
-connection file the window publishes in its settings folder: no port or token to configure, and a
-window opened after the session started is found too. Otherwise the call runs on a presentation
-without a window, and the session stays there, so its documents don't move under the agent: a
-window opened after a call ran without one is not used by that session. While agents may use DeckCraft but it is closed, the choice in Preferences > AI
-Integrations applies (open DeckCraft, work without a window in the agent folders, or an error);
---when-closed overrides it. Files the open window opens and saves for agents stay in the agent
-folders set there (Documents/ArtCraft/Agents/DeckCraft when none is set); the agent_folders tool
-names them. --headless always works without a window. --sample opens the sample presentation
-without a window.
-
---connect PORT (or host:port; deprecated, removed in a later release) drives the DeckCraft app
-started with --control PORT. It requires the app's per-launch token: --control-token-file PATH
-reads its token file, or --control-token TOKEN supplies it directly. DECKCRAFT_CONTROL_TOKEN and
-DECKCRAFT_CONTROL_TOKEN_FILE supply fallbacks when their corresponding flags are absent.
-
---automation-read-root DIR and --automation-write-root DIR confine every file the agent's commands read
-(open, pictures, audio, video) and write (save, export, PDF) to those folders, links followed. Repeat either
-flag to grant access to more folders; a root left out grants none of its access. They run the in-process
-server, so they conflict with --connect (a running app is not confined by them).",
-    },
-    Subcommand {
         name: "bench",
         usage: "bench (FILE | --sample) [--runs N] [--json]",
         summary: "time opening, drawing, saving and exporting a presentation",
@@ -178,8 +142,8 @@ median and slowest of N runs (5 by default, 1 to 1000) as a table, or as JSON wi
     Subcommand {
         name: "links",
         usage: "links",
-        summary: "print the DeckCraft community and project links",
-        details: "Prints the DeckCraft community and project links.",
+        summary: "print links to the open-source project this app is built on",
+        details: "Prints links to the open-source project this app is built on: its community, website and source.",
     },
     Subcommand { name: "version", usage: "--version", summary: "print the version", details: "Prints the version of deckcraft-cli." },
 ];

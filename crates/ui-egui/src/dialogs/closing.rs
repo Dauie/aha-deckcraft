@@ -15,6 +15,10 @@ use crate::app::files::SaveOutcome;
 /// Opens the guard's current document question, if one is needed: Quit asks about every unsaved presentation, Close
 /// about the active one.
 pub(crate) fn open(app: &mut SlideApp, ctx: &Context, host: &mut DialogHost, scope: CloseScope) -> Result<Option<DialogId>, String> {
+    if scope == CloseScope::Close && app.browser_save_pending() {
+        app.close_presentation();
+        return Ok(None);
+    }
     let uids = match scope {
         CloseScope::Close => app.session.active().filter(|doc| doc.is_dirty()).map(|doc| doc.uid).into_iter().collect(),
         _ => app.session.documents().iter().filter(|doc| doc.is_dirty()).map(|doc| doc.uid).collect(),
@@ -26,8 +30,21 @@ pub(crate) fn open(app: &mut SlideApp, ctx: &Context, host: &mut DialogHost, sco
 
 /// Advances closing from consumed dialog answers and terminal save completions.
 pub(crate) fn pump(app: &mut SlideApp, ctx: &Context, host: &mut DialogHost) {
+    // Leave a displayed answer in the host while any retained write could invalidate a file.
+    if app.browser_save_pending() {
+        return;
+    }
     let answer = host.take::<UnsavedChangesDialog>();
     let Some(mut closing) = app.dialogs.closing.take() else { return };
+    if let Some(uid) = closing.deferred_close.take() {
+        if !app.session.documents().iter().any(|doc| doc.uid == uid && doc.is_dirty()) {
+            if let Err(reason) = close_document(app, uid) {
+                app.set_status(reason);
+            }
+            return;
+        }
+        closing.guard = CloseGuard::new(CloseScope::Close, vec![uid]);
+    }
     if closing.asked && closing.guard.is_finished() {
         app.dialogs.closing = Some(closing);
         return;
@@ -71,7 +88,7 @@ pub(crate) fn pump(app: &mut SlideApp, ctx: &Context, host: &mut DialogHost) {
                 if closing.scope != CloseScope::Close {
                     // Recovery stays until the Quit commits: a later Cancel keeps this presentation open.
                     if let Some(doc) = live_snapshot(app, uid) {
-                        closing.answered.push(Answered { uid, doc, discard: true });
+                        closing.discarded.push(Discarded { uid, doc });
                     }
                     closing.guard.discarded()
                 } else if let Err(reason) = close_document(app, uid) {
@@ -87,6 +104,11 @@ pub(crate) fn pump(app: &mut SlideApp, ctx: &Context, host: &mut DialogHost) {
                     step = GuardStep::Discard(uid);
                     continue;
                 };
+                // The outstanding write may have saved a presentation that was dirty at Quit.
+                if closing.scope == CloseScope::Quit && !doc.is_dirty() {
+                    step = closing.guard.discarded();
+                    continue;
+                }
                 let mut prompt = UnsavedChangesDialog::new(closing.scope, doc.title())
                     .document_wording(true)
                     .remaining(closing.guard.remaining())
@@ -109,7 +131,9 @@ pub(crate) fn pump(app: &mut SlideApp, ctx: &Context, host: &mut DialogHost) {
                     .session
                     .documents()
                     .iter()
-                    .filter(|doc| doc.is_dirty() && !closing.answered.iter().any(|a| a.uid == doc.uid && Arc::ptr_eq(&a.doc, &doc.doc)))
+                    .filter(|doc| {
+                        doc.is_dirty() && !closing.discarded.iter().any(|a| a.uid == doc.uid && Arc::ptr_eq(&a.doc, &doc.doc))
+                    })
                     .map(|doc| doc.uid)
                     .collect();
                 if !unanswered.is_empty() {
@@ -118,7 +142,7 @@ pub(crate) fn pump(app: &mut SlideApp, ctx: &Context, host: &mut DialogHost) {
                     continue;
                 }
                 if app.session.recovery_dir.is_some() {
-                    for uid in closing.answered.iter().filter(|a| a.discard).map(|a| a.uid) {
+                    for uid in closing.discarded.iter().map(|a| a.uid) {
                         if let Err(error) = app.session.execute("file.recovery.discard", &json!({"uid": uid})) {
                             app.set_status(error.to_string());
                         }
@@ -140,28 +164,27 @@ pub(crate) struct Closing {
     guard: CloseGuard<u64>,
     scope: CloseScope,
     asked: bool,
+    /// Close was requested while a write could still change this presentation's saved state.
+    deferred_close: Option<u64>,
     pending_uid: Option<u64>,
     /// The document state the pending save serialized: its outcome covers that state, not a later edit.
     pending_snapshot: Option<Arc<Presentation>>,
     completion: Option<(u64, SaveOutcome)>,
     reason: Option<String>,
-    /// Quit's settled answers, each for the document state it was given for.
-    answered: Vec<Answered>,
+    /// Don't Save answers for Quit; recovery stays until Quit commits.
+    discarded: Vec<Discarded>,
 }
 
-/// A Quit answer that lets a document close while it stays in the answered state.
-struct Answered {
+struct Discarded {
     uid: u64,
     doc: Arc<Presentation>,
-    /// Don't Save: its recovery files go when the Quit commits.
-    discard: bool,
 }
 
 impl SlideApp {
     /// Starts closing the named documents without entering the dialog host's lock.
     pub(crate) fn start_closing(&mut self, scope: CloseScope, uids: Vec<u64>) {
         // A live question or file ticket belongs to its guard until it settles.
-        if self.dialogs.closing.as_ref().is_some_and(|closing| !closing.guard.is_finished()) {
+        if self.dialogs.closing.as_ref().is_some_and(|closing| closing.deferred_close.is_some() || !closing.guard.is_finished()) {
             return;
         }
         self.show = None;
@@ -169,22 +192,44 @@ impl SlideApp {
             guard: CloseGuard::new(scope, uids),
             scope,
             asked: false,
+            deferred_close: None,
             pending_uid: None,
             pending_snapshot: None,
             completion: None,
             reason: None,
-            answered: Vec::new(),
+            discarded: Vec::new(),
         });
+    }
+
+    pub(crate) fn defer_document_close(&mut self, uid: u64) {
+        if self.dialogs.closing.is_none() {
+            self.start_closing(CloseScope::Close, Vec::new());
+            if let Some(closing) = self.dialogs.closing.as_mut() {
+                closing.deferred_close = Some(uid);
+            }
+        }
+    }
+
+    /// Automation explicitly discards without a question, but cannot bypass an in-progress save.
+    pub(crate) fn approve_automation_quit(&mut self) {
+        if self.browser_save_pending()
+            || self.dialogs.closing.as_ref().is_some_and(|c| c.deferred_close.is_some() || !c.guard.is_finished())
+        {
+            return;
+        }
+        self.start_closing(CloseScope::Quit, Vec::new());
+        if let Some(closing) = self.dialogs.closing.as_mut() {
+            closing.asked = true;
+        }
     }
 
     /// Whether clean documents or a completed, uncancelled Quit guard allow the window to close.
     pub(crate) fn quit_allowed(&self) -> bool {
-        !self.session.documents().iter().any(|doc| doc.is_dirty())
-            || self
-                .dialogs
-                .closing
-                .as_ref()
-                .is_some_and(|closing| closing.scope == CloseScope::Quit && closing.guard.is_finished() && !closing.guard.is_cancelled())
+        !self.browser_save_pending()
+            && (!self.session.documents().iter().any(|doc| doc.is_dirty())
+                || self.dialogs.closing.as_ref().is_some_and(|closing| {
+                    closing.scope == CloseScope::Quit && closing.guard.is_finished() && !closing.guard.is_cancelled() && closing.asked
+                }))
     }
 }
 
@@ -204,8 +249,10 @@ fn completion_step(app: &mut SlideApp, closing: &mut Closing) -> Option<GuardSte
     Some(match outcome {
         SaveOutcome::Saved | SaveOutcome::Downloaded => {
             let live = live_snapshot(app, uid);
-            if live.as_ref().is_some_and(|live| snapshot.as_ref().is_none_or(|snapshot| !Arc::ptr_eq(live, snapshot))) {
-                // The file or download holds the serialized snapshot; a later edit still needs an answer.
+            if live.as_ref().is_some_and(|live| snapshot.as_ref().is_none_or(|snapshot| !Arc::ptr_eq(live, snapshot)))
+                || app.session.documents().iter().any(|doc| doc.uid == uid && doc.is_dirty())
+            {
+                // A later edit, or another write to the same file, still needs an answer.
                 closing.guard.retry_after_failure()
             } else if closing.scope == CloseScope::Close {
                 match close_document(app, uid) {
@@ -216,9 +263,6 @@ fn completion_step(app: &mut SlideApp, closing: &mut Closing) -> Option<GuardSte
                     }
                 }
             } else {
-                if let Some(doc) = live {
-                    closing.answered.push(Answered { uid, doc, discard: false });
-                }
                 closing.guard.saved()
             }
         }
@@ -377,6 +421,150 @@ mod tests {
         answer(&h, Some(CloseAnswer::DontSave));
         h.run_steps(4);
         assert!(h.state().quit_allowed(), "the first answer still holds for the unchanged presentation");
+    }
+
+    fn with_delayed_browser_saves(session: Session, services: Services) -> (egui_kittest::Harness<'static, SlideApp>, Arc<craft::host::ScriptedFiles>) {
+        let files = Arc::new(craft::host::ScriptedFiles::held().in_browser());
+        let installed = files.clone();
+        let h = crate::test_harness::harness_with(session, services, egui_kittest::Harness::builder(), move |platform| {
+            platform.host = platform.host.with_files(installed)
+        });
+        (h, files)
+    }
+
+    #[test]
+    fn a_clean_presentation_cannot_close_during_another_browser_save() {
+        let mut session = Session::with_new();
+        let first = session.active().unwrap().uid;
+        session.execute("file.new", &json!({})).unwrap();
+        let second = session.active().unwrap().uid;
+        assert_ne!(first, second);
+        let (mut h, files) = with_delayed_browser_saves(session, Services::default());
+        assert!(matches!(h.state_mut().save_document(second), SaveOutcome::Pending));
+        let ticket = h.state().pending_files.last().unwrap().ticket;
+        h.state_mut().session.set_active(0);
+        assert!(!h.state().session.active().unwrap().is_dirty());
+        h.state_mut().close_presentation();
+        h.run_steps(2);
+        assert!(h.state().session.documents().iter().any(|d| d.uid == first), "a write could still replace the clean file");
+        assert!(h.state_mut().run("file.close", json!({})).is_err(), "the command must not bypass the wait");
+        files.answer_to(ticket, craft::host::Picked::Cancelled);
+        h.run_steps(4);
+        assert_eq!(h.state().session.documents().iter().map(|d| d.uid).collect::<Vec<_>>(), [second]);
+    }
+
+    #[test]
+    fn undo_does_not_allow_quit_while_a_browser_save_is_pending() {
+        let (mut h, files) = with_delayed_browser_saves(Session::with_new(), Services::default());
+        let uid = h.state().session.active().unwrap().uid;
+        h.state_mut().session.execute("slide.new", &json!({})).unwrap();
+        assert!(matches!(h.state_mut().save_document(uid), SaveOutcome::Pending));
+        let ticket = h.state().pending_files.last().unwrap().ticket;
+        h.state_mut().session.execute("edit.undo", &json!({})).unwrap();
+        assert!(!h.state().session.active().unwrap().is_dirty());
+        assert_eq!(h.state_mut().close_decision(), CloseDecision::Hold);
+        files.answer_to(ticket, craft::host::Picked::Saved { path: "Talk.deckcraft".into(), file_type: None });
+        h.run_steps(4);
+        assert!(!h.state().quit_allowed(), "the write made the presented state unsaved again");
+        assert!(crate::dialogs::top_dialog(&h.ctx).is_some());
+    }
+
+    type Completions = std::rc::Rc<std::cell::RefCell<Vec<crate::CompletedBrowserSave>>>;
+
+    fn with_retained_browser_saves(session: Session) -> (egui_kittest::Harness<'static, SlideApp>, Arc<craft::host::ScriptedFiles>, Completions) {
+        let completed = Completions::default();
+        let take = completed.clone();
+        let services = Services { take_browser_saves: Some(Box::new(move || std::mem::take(&mut *take.borrow_mut()))), ..Default::default() };
+        let (h, files) = with_delayed_browser_saves(session, services);
+        (h, files, completed)
+    }
+
+    #[test]
+    fn a_successful_replacement_rechecks_a_previously_clean_close() {
+        use crate::CompletedBrowserSave;
+        let mut session = Session::with_new();
+        let first = session.active().unwrap().uid;
+        session.execute("file.new", &json!({})).unwrap();
+        let second = session.active().unwrap().uid;
+        let (mut h, files, completed) = with_retained_browser_saves(session);
+        assert!(matches!(h.state_mut().save_document(second), SaveOutcome::Pending));
+        let ticket = h.state().pending_files.last().unwrap().ticket;
+        h.state_mut().session.set_active(0);
+        h.state_mut().close_presentation();
+        files.answer_to(ticket, craft::host::Picked::Saved { path: "Talk.deckcraft".into(), file_type: None });
+        completed.borrow_mut().push(CompletedBrowserSave { ticket, displaced: Some(first), suggested_name: None });
+        h.run_steps(4);
+        let original = h.state().session.documents().iter().find(|d| d.uid == first).unwrap();
+        assert!(Arc::ptr_eq(&original.doc, &original.saved_doc));
+        assert!(original.is_dirty(), "the old snapshot still exists in memory, but no longer in its file");
+        assert!(crate::dialogs::top_dialog(&h.ctx).is_some(), "the close is reconsidered after displacement");
+    }
+
+    #[test]
+    fn browser_save_answers_follow_write_order_not_picker_order() {
+        use crate::CompletedBrowserSave;
+        let mut session = Session::with_new();
+        let first = session.active().unwrap().uid;
+        session.execute("file.new", &json!({})).unwrap();
+        let second = session.active().unwrap().uid;
+        let (mut h, files, completed) = with_retained_browser_saves(session);
+        assert!(matches!(h.state_mut().save_document(first), SaveOutcome::Pending));
+        let saving_a_copy = h.state().pending_files.last().unwrap().ticket;
+        assert!(matches!(h.state_mut().save_document(second), SaveOutcome::Pending));
+        let replacing_original = h.state().pending_files.last().unwrap().ticket;
+        // B writes the original file while A is still writing a new copy elsewhere. The two
+        // results reach one frame; B's earlier finish must not invalidate A's later new copy.
+        files.answer_to(replacing_original, craft::host::Picked::Saved { path: "Original.deckcraft".into(), file_type: None });
+        files.answer_to(saving_a_copy, craft::host::Picked::Saved { path: "Copy.deckcraft".into(), file_type: None });
+        completed.borrow_mut().extend([
+            CompletedBrowserSave { ticket: replacing_original, displaced: Some(first), suggested_name: None },
+            CompletedBrowserSave { ticket: saving_a_copy, displaced: None, suggested_name: None },
+        ]);
+        h.state_mut().take_file_answers();
+        assert!(!h.state().blocks_browser_leave());
+        assert_eq!(h.state().session.documents()[0].path.as_deref(), Some("Copy.deckcraft"));
+    }
+
+    #[test]
+    fn picked_export_holds_close_and_invalidates_the_replaced_file() {
+        let mut session = Session::with_new();
+        let owner = session.active().unwrap().uid;
+        let original = session.active().unwrap().doc.clone();
+        deckcraft_engine::cmd::file::mark_saved_snapshot(&mut session, owner, original, Some("Original.pptx".into())).unwrap();
+        session.execute("file.new", &json!({})).unwrap();
+        let exporter = session.active().unwrap().uid;
+        let (mut h, files, completed) = with_retained_browser_saves(session);
+        h.state_mut().export_as("pptx", json!({}));
+        let ticket = h.state().pending_files.last().unwrap().ticket;
+        assert!(h.state().blocks_browser_leave(), "a picked export can displace an otherwise clean file");
+        h.state_mut().session.set_active(0);
+        h.state_mut().close_presentation();
+        h.run_steps(2);
+        assert_eq!(h.state().session.documents().len(), 2);
+        files.answer_to(ticket, craft::host::Picked::Saved { path: "Original.pptx".into(), file_type: None });
+        completed.borrow_mut().push(crate::CompletedBrowserSave { ticket, displaced: Some(owner), suggested_name: None });
+        h.run_steps(4);
+        assert!(h.state().session.documents().iter().any(|doc| doc.uid == owner && doc.is_dirty()));
+        let copy_source = h.state().session.documents().iter().find(|doc| doc.uid == exporter).unwrap();
+        assert!(copy_source.path.is_none(), "export must not adopt the file");
+        assert!(crate::dialogs::top_dialog(&h.ctx).is_some());
+    }
+
+    #[test]
+    fn mismatched_picker_suffix_records_the_actual_file_and_suggests_the_encoded_format() {
+        let session = Session::with_new();
+        let uid = session.active().unwrap().uid;
+        let (mut h, files, completed) = with_retained_browser_saves(session);
+        assert!(matches!(h.state_mut().save_document(uid), SaveOutcome::Pending));
+        let ticket = h.state().pending_files.last().unwrap().ticket;
+        files.answer_to(ticket, craft::host::Picked::Saved { path: "Copy.pptx".into(), file_type: None });
+        completed.borrow_mut().push(crate::CompletedBrowserSave { ticket, displaced: None, suggested_name: Some("Safe.deckcraft".into()) });
+        h.state_mut().take_file_answers();
+        let saved = h.state().session.active().unwrap();
+        assert_eq!(saved.path.as_deref(), Some("Copy.pptx"));
+        assert_eq!(h.state().ui.recent.first().map(String::as_str), Some("Copy.pptx"));
+        assert_eq!(crate::app::files::save_target(saved), ("Safe.deckcraft".into(), "deckcraft", None));
+        assert!(!saved.is_dirty());
     }
 
     /// The bug this prevents: Save in the Close question on the web closed the presentation when its download

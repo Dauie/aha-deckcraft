@@ -1,0 +1,81 @@
+{
+  "extensions": [
+    "UI"
+  ],
+  "icon": "assets/app-icon/deckcraft.ico",
+  "id": "aha-limelight",
+  "localization": [],
+  "mode": "dualScope",
+  "name": "Aha Limelight",
+  "payloads": [
+    "NOTICE",
+    "aha-limelight-cli.exe",
+    "aha-limelight.exe"
+  ],
+  "registry": [
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight.exe",
+      "FriendlyAppName",
+      "Aha Limelight"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight.exe\\shell\\open\\command",
+      "",
+      "\"[#DeckcraftExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight.exe\\SupportedTypes",
+      ".deckcraft",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight.exe\\SupportedTypes",
+      ".pptx",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight.exe\\SupportedTypes",
+      ".potx",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight.exe\\SupportedTypes",
+      ".ppsx",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.pptx\\OpenWithProgids",
+      "com.ahaos.studio.limelight.Presentation",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.potx\\OpenWithProgids",
+      "com.ahaos.studio.limelight.Presentation",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.ppsx\\OpenWithProgids",
+      "com.ahaos.studio.limelight.Presentation",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\aha-limelight.exe",
+      "",
+      "[#DeckcraftExe]"
+    ]
+  ],
+  "sources": [
+    "aha-limelight.wxs"
+  ],
+  "upgradeCode": "A71B9A87-98B5-4C6E-8443-1CF8EAF1CB11"
+}

@@ -23,9 +23,13 @@ mod api;
 #[cfg(target_arch = "wasm32")]
 mod host;
 #[cfg(target_arch = "wasm32")]
+mod kept_files;
+#[cfg(target_arch = "wasm32")]
 mod presenter;
 #[cfg(any(target_arch = "wasm32", test))]
 mod query_flag;
+#[cfg(any(target_arch = "wasm32", test))]
+mod browser_write_queue;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -38,3 +42,6 @@ fn main() {
 fn main() {
     eprintln!("deckcraft-web only runs in the browser: build it with `trunk build --release` in apps/deckcraft-web");
 }
+
+#[cfg(target_arch = "wasm32")]
+mod aha_handoff;

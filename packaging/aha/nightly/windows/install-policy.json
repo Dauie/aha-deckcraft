@@ -1,0 +1,81 @@
+{
+  "extensions": [
+    "UI"
+  ],
+  "icon": "assets/app-icon/deckcraft-nightly.ico",
+  "id": "aha-limelight-nightly",
+  "localization": [],
+  "mode": "dualScope",
+  "name": "Aha Limelight Nightly",
+  "payloads": [
+    "NOTICE",
+    "aha-limelight-nightly-cli.exe",
+    "aha-limelight-nightly.exe"
+  ],
+  "registry": [
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight-nightly.exe",
+      "FriendlyAppName",
+      "Aha Limelight Nightly"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight-nightly.exe\\shell\\open\\command",
+      "",
+      "\"[#DeckcraftExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight-nightly.exe\\SupportedTypes",
+      ".deckcraft",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight-nightly.exe\\SupportedTypes",
+      ".pptx",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight-nightly.exe\\SupportedTypes",
+      ".potx",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\aha-limelight-nightly.exe\\SupportedTypes",
+      ".ppsx",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.pptx\\OpenWithProgids",
+      "com.ahaos.studio.limelight.nightly.Presentation",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.potx\\OpenWithProgids",
+      "com.ahaos.studio.limelight.nightly.Presentation",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.ppsx\\OpenWithProgids",
+      "com.ahaos.studio.limelight.nightly.Presentation",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\aha-limelight-nightly.exe",
+      "",
+      "[#DeckcraftExe]"
+    ]
+  ],
+  "sources": [
+    "aha-limelight-nightly.wxs"
+  ],
+  "upgradeCode": "8464A2D0-5992-4B1F-8910-F0D97267F5B9"
+}

@@ -31,12 +31,12 @@ use serde_json::{Value, json};
 use crate::backend::Backend;
 use crate::headless::Headless;
 
-/// The id the ArtCraft Launcher's app list names DeckCraft by (its catalog id).
-pub const LAUNCHER_APP_ID: &str = "deckcraft";
+/// No Aha launcher grants consent; never match the upstream launcher entry.
+pub const LAUNCHER_APP_ID: &str = "com.ahaos.studio.limelight.disabled";
 /// The app's name in messages and its default agent folder (`Documents/ArtCraft/Agents/DeckCraft`).
 pub const APP_NAME: &str = "DeckCraft";
 /// The desktop app's file name beside the CLI (without `.exe`).
-pub const APP_EXE: &str = "deckcraft";
+pub const APP_EXE: &str = "aha-limelight";
 pub use crate::headless::{FOLDERS_METHOD, NEEDS_WINDOW};
 
 /// Whether the person lets agents use DeckCraft now: with the suite's `AI-MCP` flag, the

@@ -4,11 +4,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use craft::host::{PickId, PickRequest, Picked, WriteIntent};
-use deckcraft_engine::cmd::file::{WRITABLE_EXTENSIONS, format_for_path, mark_saved_snapshot, save_bytes, writable_format_for_path};
+use deckcraft_engine::cmd::file::{
+    WRITABLE_EXTENSIONS, format_for_path, mark_saved_snapshot, mark_saved_snapshot_with_suggestion, save_bytes, writable_format_for_path,
+};
 use deckcraft_model::Presentation;
 
 use super::{FilePlace, FilePurpose, FileTarget, LocatedPlace, RECENT_MAX, SlideApp, Target, UiRequest, Value, ViewMode, json, media};
-use crate::PendingFile;
+use crate::{CompletedBrowserSave, PendingFile};
 
 pub(crate) fn smaller_pdf_label() -> &'static str {
     tl!("Smaller PDF (150 DPI)")
@@ -46,6 +48,17 @@ pub(crate) enum FileOperation {
     /// Finish a document save or an exported copy.
     Save(SaveTransfer),
 }
+
+fn pending_document(pending: &PendingFile) -> Option<u64> {
+    match &pending.operation {
+        FileOperation::Save(save) if save.source.document_snapshot().is_some() => Some(save.batch.borrow().uid),
+        _ => None,
+    }
+}
+
+/// Starts the purpose of a document's own save in the browser; the document's id follows. The page keeps the file chosen
+/// for that purpose, so exported copies, and other documents of the same name, never go into it.
+pub const DOCUMENT_PURPOSE: &str = "document:";
 
 /// Serialized files and the completion shared by every copy in an export.
 #[derive(Clone)]
@@ -114,7 +127,7 @@ fn open_request(purpose: &str) -> PickRequest {
         "theme" => request.filter("Themes and presentations", &["thmx", "pptx", "potx", "ppsx"]).filter("Office Theme", &["thmx"]),
         _ => request
             .filter("Presentations", &["deckcraft", "pptx", "potx", "ppsx", "ppt", "pot", "pps"])
-            .filter("DeckCraft", &["deckcraft"])
+            .filter("Aha Limelight", &["deckcraft"])
             .filter("PowerPoint", &["pptx", "potx", "ppsx"])
             .filter("PowerPoint 97-2003", &["ppt", "pot", "pps"])
             .filter("Outline", &["txt", "md", "rtf"]),
@@ -183,7 +196,7 @@ fn command_for(purpose: FilePurpose, name: &str, bytes: &[u8]) -> Result<&'stati
         FilePurpose::Open => open_command(name),
         FilePurpose::Infer => infer_command(name, bytes),
     };
-    cmd.ok_or_else(|| format!("{name}: DeckCraft can't open this kind of file"))
+    cmd.ok_or_else(|| format!("{name}: Aha Limelight can't open this kind of file"))
 }
 
 impl SlideApp {
@@ -229,6 +242,7 @@ impl SlideApp {
     pub fn close_presentation(&mut self) {
         match self.session.active() {
             None => {}
+            Some(d) if self.browser_save_pending() => self.defer_document_close(d.uid),
             Some(d) if d.is_dirty() => self.start_closing(craft::quit::CloseScope::Close, vec![d.uid]),
             Some(_) => {
                 let _ = self.run("file.close", json!({}));
@@ -264,7 +278,7 @@ impl SlideApp {
             "rtf" => ("rtf", "rtf", false),
             "deckcraft" => ("deckcraft", "deckcraft", false),
             "gif" => ("gif", "gif", false),
-            other => return self.file_failure(format!("DeckCraft can't export “{other}”")),
+            other => return self.file_failure(format!("Aha Limelight can't export “{other}”")),
         };
         let suggested = self.suggested_name(ext);
         let files = match format {
@@ -836,15 +850,20 @@ pub(crate) fn web_image_files(
 }
 
 impl SlideApp {
-    /// Takes only answered tickets; a second pass cannot replay an answer consumed by the first.
+    /// Consume retained writes in physical completion order, then handle all other file operations.
     pub(crate) fn take_file_answers(&mut self) {
+        if let Some(take) = &mut self.services.take_browser_saves {
+            for outcome in take() {
+                self.take_file_answer(outcome.ticket, Some(outcome));
+            }
+        }
         let tickets: Vec<PickId> = self.pending_files.iter().map(|p| p.ticket).collect();
         for ticket in tickets {
-            self.take_file_answer(ticket);
+            self.take_file_answer(ticket, None);
         }
     }
 
-    fn take_file_answer(&mut self, ticket: PickId) {
+    fn take_file_answer(&mut self, ticket: PickId, completion: Option<CompletedBrowserSave>) {
         let Some(answer) = self.host.files().take_answer(ticket) else {
             return;
         };
@@ -853,7 +872,12 @@ impl SlideApp {
         };
         let pending = self.pending_files.remove(at);
         if let FileOperation::Save(transfer) = pending.operation {
-            self.finish_save(transfer, answer);
+            if let Some(uid) = completion.as_ref().and_then(|done| done.displaced)
+                && matches!(&answer, Picked::Saved { .. })
+            {
+                self.session.mark_file_replaced(uid);
+            }
+            self.finish_save(transfer, answer, completion.and_then(|done| done.suggested_name));
             return;
         }
         match answer {
@@ -898,7 +922,7 @@ impl SlideApp {
             // A file DeckCraft can't write (.pptm, a legacy .slidecraft …) is never written in
             // place: Save asks for a new file instead, as an untitled document's Save does.
             let ext = Path::new(&name).extension().unwrap_or_default().to_string_lossy();
-            self.set_status(format!("DeckCraft can't save {original} in its file type; choose a name to save a copy as .{ext}"));
+            self.set_status(format!("Aha Limelight can't save {original} in its file type; choose a name to save a copy as .{ext}"));
             own = None;
         }
         let bytes = match save_bytes(&snapshot, format) {
@@ -920,7 +944,7 @@ impl SlideApp {
                 save_as: false,
                 batch: batch.clone(),
             };
-            self.finish_save(transfer, Picked::Saved { path: PathBuf::from(path), file_type: None });
+            self.finish_save(transfer, Picked::Saved { path: PathBuf::from(path), file_type: None }, None);
             return batch.borrow().outcome.clone();
         }
         self.submit_save(uid, SaveSource::Document(snapshot), vec![(name.clone(), bytes)], &name, own.is_none(), None)
@@ -946,9 +970,21 @@ impl SlideApp {
     }
 
     pub(crate) fn document_save_pending(&self, uid: u64) -> bool {
-        self.pending_files
-            .iter()
-            .any(|p| matches!(&p.operation, FileOperation::Save(s) if s.source.document_snapshot().is_some() && s.batch.borrow().uid == uid))
+        self.pending_files.iter().any(|p| pending_document(p) == Some(uid))
+    }
+
+    /// A browser write may displace any retained file, even a different clean presentation's.
+    pub fn browser_save_pending(&self) -> bool {
+        self.host.files().browser_saves()
+            && self.pending_files.iter().any(|p| {
+                pending_document(p).is_some()
+                    || (self.services.take_browser_saves.is_some() && matches!(&p.operation, FileOperation::Save(_)))
+            })
+    }
+
+    /// Holds browser or host navigation while a save is pending or a presentation is unsaved.
+    pub fn blocks_browser_leave(&self) -> bool {
+        self.browser_save_pending() || self.session.documents().iter().any(|d| d.is_dirty())
     }
 
     fn file_failure(&mut self, reason: String) -> SaveOutcome {
@@ -984,7 +1020,11 @@ impl SlideApp {
         let mut tickets = Vec::new();
         if browser {
             for (name, bytes) in files {
-                let ticket = self.host.files().save(request(&name), bytes);
+                let mut request = request(&name);
+                if source.document_snapshot().is_some() {
+                    request.purpose = format!("{DOCUMENT_PURPOSE}{uid}");
+                }
+                let ticket = self.host.files().save(request, bytes);
                 self.pending_files.push(PendingFile {
                     ticket,
                     target,
@@ -1023,7 +1063,7 @@ impl SlideApp {
         }
         // Ownership is registered before taking even an immediately available answer.
         for ticket in tickets {
-            self.take_file_answer(ticket);
+            self.take_file_answer(ticket, None);
         }
         let mut batch = batch.borrow_mut();
         if batch.remaining == 0 {
@@ -1034,7 +1074,7 @@ impl SlideApp {
         }
     }
 
-    fn finish_save(&mut self, transfer: SaveTransfer, picked: Picked) {
+    fn finish_save(&mut self, transfer: SaveTransfer, picked: Picked, suggested_name: Option<String>) {
         let uid = transfer.batch.borrow().uid;
         let name = transfer.files.first().map(|(name, _)| name.as_str()).unwrap_or("Presentation");
         let records = picked.records_file();
@@ -1042,9 +1082,9 @@ impl SlideApp {
             Picked::Saved { path, .. } => {
                 let result = self.write_saved_files(&transfer, &path).and_then(|()| {
                     if records && let Some(snapshot) = transfer.source.document_snapshot() {
-                        mark_saved_snapshot(&mut self.session, uid, snapshot.clone(), Some(path.to_string_lossy().to_string()))
-                            .map_err(|e| e.to_string())?;
                         let path = path.to_string_lossy().to_string();
+                        mark_saved_snapshot_with_suggestion(&mut self.session, uid, snapshot.clone(), Some(path.clone()), suggested_name)
+                            .map_err(|e| e.to_string())?;
                         self.ui.recent.retain(|p| p != &path);
                         self.ui.recent.insert(0, path);
                         self.ui.recent.truncate(RECENT_MAX);
@@ -1060,6 +1100,10 @@ impl SlideApp {
                 }
             }
             Picked::Downloaded(name) => {
+                // The browser has the presentation, so nothing up to its snapshot is unsaved. The page holds no file of it.
+                if let Some(snapshot) = transfer.source.document_snapshot() {
+                    let _ = mark_saved_snapshot(&mut self.session, uid, snapshot.clone(), None);
+                }
                 self.set_status(format!("Downloaded {name}"));
                 SaveOutcome::Downloaded
             }
@@ -1114,7 +1158,7 @@ impl SlideApp {
                     let format = presentation_save_format(&out.to_string_lossy()).ok_or_else(|| {
                         let allowed = WRITABLE_EXTENSIONS.iter().copied().filter(|format| is_presentation_save_format(format)).collect::<Vec<_>>();
                         format!(
-                            "DeckCraft can't save the file type of {} as a presentation. Choose .{} or use Export to make a copy.",
+                            "Aha Limelight can't save the file type of {} as a presentation. Choose .{} or use Export to make a copy.",
                             out.display(),
                             allowed.join(", .")
                         )
@@ -1153,6 +1197,11 @@ fn presentation_save_format(path: &str) -> Option<&'static str> {
 pub(crate) fn save_target(doc: &deckcraft_engine::DocState) -> (String, &'static str, Option<String>) {
     use deckcraft_engine::cmd::file::OpenedFileFormat;
 
+    if let Some(suggested) = &doc.browser_save_suggestion
+        && let Some(format) = presentation_save_format(suggested)
+    {
+        return (suggested.clone(), format, None);
+    }
     let Some(current) = doc.path.as_deref().and_then(|p| Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned()) else {
         return (format!("{}.deckcraft", doc.title()), "deckcraft", None);
     };

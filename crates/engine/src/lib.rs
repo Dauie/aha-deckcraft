@@ -223,6 +223,10 @@ pub struct DocState {
     pub powerpoint_source_directory: Option<std::path::PathBuf>,
     pub revision: u64,
     pub saved_doc: Arc<Presentation>,
+    /// The browser file for `saved_doc` was successfully replaced by another open presentation.
+    saved_file_replaced: bool,
+    /// Safe name for a future picker if the browser chose a different extension for our bytes.
+    pub browser_save_suggestion: Option<String>,
     /// The themes read when this document opened, keyed by its original masters.
     opened_themes: Vec<cmd::design::OpenedTheme>,
     pub interaction: Option<Interaction>,
@@ -265,6 +269,8 @@ impl DocState {
         let doc = Arc::new(doc);
         DocState {
             saved_doc: doc.clone(),
+            saved_file_replaced: false,
+            browser_save_suggestion: None,
             opened_themes: Vec::new(),
             doc,
             selection: Selection::default(),
@@ -287,7 +293,7 @@ impl DocState {
         }
     }
     pub fn is_dirty(&self) -> bool {
-        !Arc::ptr_eq(&self.doc, &self.saved_doc)
+        self.saved_file_replaced || !Arc::ptr_eq(&self.doc, &self.saved_doc)
     }
     pub fn title(&self) -> String {
         self.path
@@ -616,6 +622,14 @@ impl Session {
     }
     pub fn documents(&self) -> &[DocState] {
         &self.docs
+    }
+    /// A retained browser write replaced the file of this presentation. Undo and Revert may
+    /// still restore the old snapshot in memory, but neither can restore the file.
+    pub fn mark_file_replaced(&mut self, uid: u64) {
+        if let Some(doc) = self.docs.iter_mut().find(|doc| doc.uid == uid) {
+            doc.saved_file_replaced = true;
+            doc.revision += 1;
+        }
     }
     pub fn active_index(&self) -> Option<usize> {
         self.active

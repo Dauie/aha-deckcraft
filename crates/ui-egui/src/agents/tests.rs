@@ -39,6 +39,11 @@ fn s(p: PathBuf) -> String {
 /// A window with the desktop's (confined) file service whose agents link follows `switch`, with
 /// `in` and `out` as the agent folders; the settings it saves land in the returned list.
 fn window_with_agents(base: &Path, switch: AgentSwitch) -> (Harness, Arc<Mutex<Vec<AgentSettings>>>) {
+    window_with(base, switch, true)
+}
+
+/// [`window_with_agents`] as this edition ships it unless `opened`: only tests open the link.
+fn window_with(base: &Path, switch: AgentSwitch, opened: bool) -> (Harness, Arc<Mutex<Vec<AgentSettings>>>) {
     let mut harness = harness_with(
         deckcraft_engine::Session::new(),
         crate::Services::default(),
@@ -54,7 +59,8 @@ fn window_with_agents(base: &Path, switch: AgentSwitch) -> (Harness, Arc<Mutex<V
         into.lock().unwrap().push(settings.clone());
         Ok(())
     });
-    let agents = Agents::new(Some(base.join("settings")), "DeckCraft test".into(), switch, settings, save).with_default_folder(None);
+    let mut agents = Agents::new(Some(base.join("settings")), "DeckCraft test".into(), switch, settings, save).with_default_folder(None);
+    agents.opened_by_test = opened;
     harness.state_mut().with_agents(agents);
     harness.run_steps(2);
     (harness, saved)
@@ -132,6 +138,22 @@ fn input_an_agent_queues_stays_inside_the_agent_folders() {
     harness.run_steps(4);
     assert_eq!(std::fs::read(&theirs).unwrap(), before, "the agent's Save must not write outside the agent folders");
     assert!(harness.state().agent_scope().is_none(), "once the input is handled, the person's own input is not confined");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// This edition lets no agent in: with the launcher's switch on and folders chosen, nothing listens
+// and no connection file is published.
+#[test]
+fn this_edition_never_opens_the_link() {
+    let base = folders("edition");
+    for flag in [true, false] {
+        let (mut harness, _) = window_with(&base, AgentSwitch::fixed(flag, true), false);
+        harness.run_steps(4);
+        assert!(harness.state().control.is_none());
+        let agents = harness.state().agents.as_ref().unwrap();
+        assert!(!agents.allowed() && agents.status().port.is_none());
+        assert!(!base.join("settings").join(CONNECTION_FILE).exists());
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 
